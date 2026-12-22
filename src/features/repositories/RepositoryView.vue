@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, onMounted, onBeforeUnmount } from "vue";
 import type { Repository } from "../../shared/ipc/repository";
 import AppIcon from "../../shared/ui/AppIcon.vue";
 import HistoryList from "../history/HistoryList.vue";
+import HistorySearchResults from "../history/HistorySearchResults.vue";
 import FileList from "../changes/FileList.vue";
 import DiffViewer from "../changes/DiffViewer.vue";
 import { endpoints, useInspection } from "./useInspection";
@@ -57,6 +58,56 @@ const {
 } = useInspection(props.repository.id, () => props.opening);
 const inspector = ref<HTMLElement>();
 const historyList = ref<InstanceType<typeof HistoryList>>();
+const historySearchInput = ref<HTMLInputElement>();
+const resultList = ref<InstanceType<typeof HistorySearchResults>>();
+const historySearch = ref("");
+function focusSearch() {
+  mobileDetail.value = false;
+  void nextTick(() => {
+    historySearchInput.value?.focus();
+    historySearchInput.value?.select();
+  });
+}
+function clearSearch() {
+  historySearch.value = "";
+  focusSearch();
+}
+onMounted(() => window.addEventListener("keydown", searchShortcut));
+onBeforeUnmount(() => window.removeEventListener("keydown", searchShortcut));
+function searchShortcut(event: KeyboardEvent) {
+  if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
+  if (
+    view.value !== "history" ||
+    !historySearchInput.value ||
+    event.isComposing ||
+    event.altKey ||
+    event.shiftKey ||
+    !(mac ? event.metaKey : event.ctrlKey) ||
+    event.key.toLowerCase() !== "f"
+  )
+    return;
+  event.preventDefault();
+  focusSearch();
+}
+function revealCommit(id: string) {
+  if (!history.value?.rows.some((row) => row.id === id)) return;
+  historySearch.value = "";
+  mobileDetail.value = false;
+  void readCommit(id);
+  void nextTick(() => historyList.value?.reveal(id));
+}
+const searchTerm = computed(() =>
+  historySearch.value.trim().toLocaleLowerCase(),
+);
+const searchResults = computed(() => {
+  const term = searchTerm.value;
+  if (!term) return [];
+  return (history.value?.rows ?? []).filter((row) =>
+    [row.subject, row.author, row.id, ...row.refs].some((value) =>
+      value.toLocaleLowerCase().includes(term),
+    ),
+  );
+});
 const mobileDetail = ref(false);
 const changesButton = ref<HTMLButtonElement>();
 const historyButton = ref<HTMLButtonElement>();
@@ -133,9 +184,15 @@ function showDetail() {
 function back() {
   mobileDetail.value = false;
   void nextTick(() => {
-    if (view.value === "history" && historyList.value)
-      historyList.value.focus();
-    else {
+    if (view.value === "history") {
+      if (searchTerm.value) {
+        const index = searchResults.value.findIndex(
+          (row) => row.id === commitSelection.value,
+        );
+        if (index >= 0) void resultList.value?.focusRow(index);
+        else focusSearch();
+      } else historyList.value?.focus();
+    } else {
       const group =
         localSelection.value &&
         document.getElementById(`files-${localSelection.value.side}`);
@@ -153,10 +210,6 @@ function switchView(next: typeof view.value) {
   void nextTick(() =>
     (next === "changes" ? changesButton.value : historyButton.value)?.focus(),
   );
-}
-function jumpToParent(id: string) {
-  if (!history.value?.rows.some((row) => row.id === id)) return;
-  historyList.value?.reveal(id);
 }
 async function copy(value: string) {
   try {
@@ -505,16 +558,76 @@ function commitShortcut(event: KeyboardEvent) {
       >
         <div class="panel-bar">
           <h2 id="history-title">Historial</h2>
-          <span v-if="historyBusy" role="status">Cargando…</span
-          ><span v-else-if="history?.rows.length"
-            >{{ history.rows.length }} commits cargados</span
-          >
+          <span role="status">
+            <template v-if="historyBusy">Cargando…</template>
+            <template v-else-if="history?.rows.length">
+              <template v-if="searchTerm"
+                >{{ searchResults.length }} de
+              </template>
+              {{ history.rows.length }}
+              {{
+                history.rows.length === 1
+                  ? "commit cargado"
+                  : "commits cargados"
+              }}
+            </template>
+          </span>
         </div>
         <p v-if="historyError" class="panel-message" role="alert">
           {{ historyError }}
         </p>
+        <div v-if="history?.rows.length" class="history-search">
+          <div class="search-box">
+            <AppIcon name="search" />
+            <input
+              id="history-search"
+              ref="historySearchInput"
+              v-model="historySearch"
+              type="search"
+              aria-label="Buscar en commits cargados"
+              placeholder="Asunto, autor, referencia o ID"
+              @input="mobileDetail = false"
+              @keydown.esc.prevent="clearSearch"
+              @keydown.down.prevent="resultList?.focusRow(0)"
+            />
+            <button
+              v-if="historySearch"
+              title="Limpiar búsqueda"
+              aria-label="Limpiar búsqueda"
+              @click="clearSearch"
+            >
+              <AppIcon name="close" />
+            </button>
+            <kbd v-else aria-hidden="true">{{ mac ? "⌘ F" : "Ctrl F" }}</kbd>
+          </div>
+          <p v-if="searchTerm && history.cursor" role="status">
+            Puede haber más coincidencias al cargar otros commits.
+          </p>
+        </div>
+        <template v-if="searchTerm && history?.rows.length">
+          <HistorySearchResults
+            v-if="searchResults.length"
+            ref="resultList"
+            :key="searchTerm + ':' + history.version"
+            :rows="searchResults"
+            :term="searchTerm"
+            :selected="commitSelection"
+            @select="chooseCommit"
+            @reveal="revealCommit"
+          />
+          <div v-else class="no-results">
+            <AppIcon name="search" />
+            <strong>Sin coincidencias</strong>
+            <p class="panel-message">
+              Prueba con otro asunto, autor, referencia o ID.
+            </p>
+            <button class="control" @click="clearSearch">
+              Volver al grafo
+            </button>
+          </div>
+        </template>
         <HistoryList
-          v-if="history?.rows.length"
+          v-else-if="history?.rows.length"
           ref="historyList"
           :key="history.version"
           :rows="history.rows"
@@ -602,7 +715,7 @@ function commitShortcut(event: KeyboardEvent) {
                   <button
                     v-if="history?.rows.some(({ id }) => id === parent)"
                     class="control"
-                    @click="jumpToParent(parent)"
+                    @click="revealCommit(parent)"
                   >
                     Ver en el grafo
                   </button>
@@ -892,6 +1005,88 @@ function commitShortcut(event: KeyboardEvent) {
 .panel-foot {
   color: var(--muted);
   font-size: 11px;
+}
+.history-search {
+  padding: 8px 12px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 6px 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--muted);
+}
+.search-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--selection);
+  background: var(--panel);
+  color: var(--accent);
+}
+.search-box svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.search-box input {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.search-box input::placeholder {
+  color: var(--muted);
+}
+.search-box input::-webkit-search-cancel-button {
+  appearance: none;
+}
+.search-box button {
+  width: 24px;
+  height: 24px;
+}
+.search-box button:hover {
+  background: var(--selection);
+  color: var(--accent);
+}
+kbd {
+  font: inherit;
+  font-size: 11px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 4px;
+  color: var(--muted);
+}
+.history-search p {
+  font-size: 12px;
+  margin-top: 6px;
+  color: var(--muted);
+}
+.no-results {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 32px 12px;
+  text-align: center;
+  overflow: auto;
+}
+.no-results svg {
+  width: 26px;
+  height: 26px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.no-results p {
+  padding: 4px 0 12px;
 }
 .panel-foot {
   display: flex;

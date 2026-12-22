@@ -86,7 +86,10 @@ function select(index: number, id: string, focus = false) {
 }
 function reveal(id: string) {
   const index = props.rows.findIndex((row) => row.id === id);
-  if (index !== -1) select(index, id, true);
+  if (index === -1) return;
+  active.value = index;
+  viewport.value?.reveal(index);
+  viewport.value?.focus();
 }
 defineExpose({ reveal, focus: () => viewport.value?.focus() });
 </script>
@@ -143,9 +146,14 @@ defineExpose({ reveal, focus: () => viewport.value?.focus() });
             stroke-width="1"
           />
         </svg>
-        <span class="commit-subject" :title="rows[index].subject"
-          ><bdi>{{ rows[index].subject || "Sin asunto" }}</bdi></span
-        >
+        <span class="commit-summary">
+          <span class="commit-subject" :title="rows[index].subject"
+            ><bdi>{{ rows[index].subject || "Sin asunto" }}</bdi></span
+          >
+          <span class="commit-author" :title="rows[index].author"
+            ><bdi>{{ rows[index].author || "Autor desconocido" }}</bdi></span
+          >
+        </span>
         <span
           v-if="rows[index].refs.length"
           class="ref-chip"
@@ -155,10 +163,7 @@ defineExpose({ reveal, focus: () => viewport.value?.focus() });
         <span v-if="rows[index].shallow" class="ref-chip"
           >Límite superficial</span
         >
-        <span class="sr-only"
-          >{{ rows[index].parents.length }} padres,
-          {{ rows[index].author }}</span
-        >
+        <span class="sr-only">{{ rows[index].parents.length }} padres</span>
         <code>{{ rows[index].id.slice(0, 7) }}</code>
         <time :datetime="rows[index].date">{{
           shortDate(rows[index].date)
@@ -171,6 +176,7 @@ defineExpose({ reveal, focus: () => viewport.value?.focus() });
 <style scoped>
 .history-list {
   flex: 1;
+  container-type: inline-size;
 }
 .commit-row {
   display: flex;
@@ -182,9 +188,12 @@ defineExpose({ reveal, focus: () => viewport.value?.focus() });
   cursor: pointer;
   overflow: hidden;
 }
-.commit-row:hover,
+.commit-row:hover {
+  background: var(--canvas);
+}
 .commit-row[aria-selected="true"] {
   background: var(--selection);
+  box-shadow: inset 3px 0 var(--accent);
 }
 .history-list:focus-visible .commit-row[data-active="true"] {
   box-shadow: inset 0 0 0 2px var(--accent);
@@ -194,10 +203,22 @@ defineExpose({ reveal, focus: () => viewport.value?.focus() });
 .commit-row time {
   flex: none;
 }
-.commit-subject {
+.commit-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
   flex: 1;
 }
+.commit-author {
+  margin-left: auto;
+  max-width: 45%;
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
 .commit-subject,
+.commit-author,
 .ref-chip {
   min-width: 0;
   overflow: hidden;
@@ -218,7 +239,19 @@ time {
   color: var(--muted);
   font-size: 11px;
 }
-@media (max-width: 920px) {
+@container (max-width: 480px) {
+  .commit-summary {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    line-height: 1.3;
+  }
+  .commit-author {
+    margin-left: 0;
+    max-width: 100%;
+  }
+}
+@container (max-width: 360px) {
   time {
     display: none;
   }

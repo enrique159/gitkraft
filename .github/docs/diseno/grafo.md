@@ -6,6 +6,8 @@ El grafo debe permitir identificar dónde está HEAD, qué ramas contienen traba
 
 ## Lectura de una fila
 
+Cada fila muestra el autor entre el asunto y las referencias. Si el panel mide 480 px o menos, el autor aparece debajo del asunto sin cambiar la altura de la fila. Al pasar el puntero sobre un nombre recortado se muestra completo.
+
 ```text
 ●╮   9ad731e   Integra pagos      [HEAD → main]    Ana    hoy
 │●   c031a82   Valida importe     [pagos]          Leo    ayer
@@ -30,4 +32,6 @@ H1 carga 100 filas por página y conserva los carriles de la página anterior. E
 - Seleccionar una fila abre detalles. Resaltar sus conexiones inmediatas. Permitir copiar el identificador, saltar a cada padre y volver sin perder el desplazamiento.
 - Para comparar dos commits, marcar explícitamente base y destino. Cambiar el orden invierte el diff.
 - Si un filtro omite padres, indicar la discontinuidad o mostrar una lista de resultados con «Ver en el grafo». No inventar parentescos. Diferenciar un límite de clon superficial de una raíz conocida.
+- El primer filtro de H3 busca asunto, autor, referencia o identificador solo entre los commits cargados. Muestra el alcance y, si quedan páginas, avisa de que puede haber más coincidencias. Los resultados forman una lista independiente y permiten volver al grafo. La búsqueda en el historial completo queda pendiente.
+- En Historial, Cmd/Ctrl + F enfoca el buscador. Con ↓ se pasa al primer resultado y con ↑ y ↓ se recorren las filas. Intro abre el detalle y Esc en el campo limpia la consulta. «Ver en el grafo» quita el filtro y enfoca el grafo con el commit seleccionado, también en ventanas estrechas.
 - Probar historia lineal, bifurcación, merge con más de dos padres, varios nombres sobre un commit, fechas desordenadas, HEAD separado, referencias movidas y cortes justo en una unión.

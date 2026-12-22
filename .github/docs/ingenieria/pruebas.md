@@ -19,6 +19,8 @@ Las [pruebas de inspección](../../../src-tauri/src/repository/tests.rs) constru
 
 H2 añade pruebas con Git real para inicializar una rama en una carpeta con archivos existentes, recordar recientes por defecto, persistir la identidad global de GitKraft, rechazar una vista previa obsoleta, retirar lo preparado conservando el disco, crear el primer commit, confirmar el índice de B mientras C permanece pendiente y conservar índice e identidad ante el rechazo de un hook. Vue comprueba la configuración global, la confirmación que muestra ambos diffs y que el borrador se mantiene ante un error. El usuario ejecutó `npm run desktop` y confirmó que la aplicación nativa funciona correctamente. Queda pendiente revisar el paquete de escritorio.
 
+El primer filtro de H3 tiene una prueba de Vue para el atajo de búsqueda, coincidencias por autor, ausencia de resultados, aviso de páginas pendientes y retorno al grafo con foco y selección. Se revisó la vista web en Chromium con datos de demostración a 1040 × 700, 800 × 640 y 640 × 650 px. Se comprobaron ambos temas, el resaltado, la navegación por teclado, la consulta sin resultados y el salto al grafo desde la lista y desde un padre. Quedan pendientes la revisión del paquete nativo, la búsqueda completa y las pruebas de colaboración de H3.
+
 La comprobación del paquete de macOS arm64 con Git 2.47.1 pasó por Cmd + O, selección de una subcarpeta, confirmación de la raíz, revisión de preparados y pendientes con teclado, modo lado a lado, selección del segundo padre de un merge y cambio a un repositorio vacío. Se probaron los temas claro y oscuro. Quedan pendientes el recorrido asistido completo, la ventana estrecha y las plataformas adicionales.
 
 ## Repositorios de prueba

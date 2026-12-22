@@ -2,7 +2,7 @@
 
 [Guía principal](../../agents-instructions.md) · [Alcance](alcance.md) · [Pruebas](../ingenieria/pruebas.md)
 
-Secuencia propuesta, sin fechas comprometidas. H0 y H1 están completados en macOS arm64. H2 tiene la implementación y la validación automatizada hechas. El usuario probó la aplicación nativa con `npm run desktop` y confirmó que funciona correctamente; queda verificar el paquete de escritorio. H3 a H5 están pendientes. Cada uno añade un recorrido completo desde la interfaz hasta Git. Las mejoras de seguridad, accesibilidad y consumo forman parte de cada entrega.
+Secuencia propuesta, sin fechas comprometidas. H0 y H1 están completados en macOS arm64. H2 tiene la implementación y la validación automatizada hechas. El usuario probó la aplicación nativa con `npm run desktop` y confirmó que funciona correctamente; queda verificar el paquete de escritorio. H3 está en curso y H4 y H5 están pendientes. Cada uno añade un recorrido completo desde la interfaz hasta Git. Las mejoras de seguridad, accesibilidad y consumo forman parte de cada entrega.
 
 ## H0 · Base ejecutable
 
@@ -43,7 +43,11 @@ Secuencia propuesta, sin fechas comprometidas. H0 y H1 están completados en mac
 
 ## H3 · Colaboración habitual
 
-- Trabajar con ramas, etiquetas, remotos y seguimiento. Clonar, ejecutar fetch, integrar mediante avance directo y publicar. Añadir comparación y búsqueda en el historial.
+- [ ] Crear, cambiar, renombrar y eliminar ramas; gestionar etiquetas y seguimiento.
+- [ ] Configurar remotos y clonar un repositorio.
+- [ ] Obtener cambios, integrar mediante avance directo y publicar, explicando divergencias y rechazos.
+- [ ] Buscar y filtrar el historial completo y comparar dos revisiones. Como primer paso, la interfaz filtra los commits ya cargados por asunto, autor, referencia o identificador y permite regresar al grafo; la búsqueda completa sigue pendiente.
+- [ ] Comprobar los recorridos de colaboración con Git real, teclado, temas y el paquete de escritorio; registrar resultados y rendimiento.
 - **Salida.** Dos clones de prueba intercambian commits mediante un remoto local. Si divergen, la aplicación explica por qué no puede avanzar directamente. Ante un rechazo al publicar, conserva el trabajo y ofrece inspeccionar las diferencias.
 
 ## H4 · Integración y recuperación cotidiana

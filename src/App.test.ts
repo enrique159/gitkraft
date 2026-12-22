@@ -6,6 +6,7 @@ import {
   demoRepository,
   demoStatus,
   demoHistory,
+  demoCommit,
   demoDiff,
 } from "./shared/ipc/repository-demo";
 import fixtures from "./shared/ipc/fixtures.json";
@@ -202,6 +203,61 @@ describe("Welcome view", () => {
 });
 
 describe("Repository inspection", () => {
+  it("searches loaded commits without drawing misleading graph connections", async () => {
+    ipc.mockImplementation(async (command, args) => {
+      if (command === "get_app_settings") return defaultSettings;
+      if (command === "open_repository") return demoRepository;
+      if (command === "get_status") return demoStatus;
+      if (command === "list_commits") return { ...demoHistory, cursor: "more" };
+      if (command === "get_commit")
+        return demoCommit((args as { id: string }).id, null);
+      return fixtures.success;
+    });
+    app = mountApp();
+    get(".primary").click();
+    await flushPromises();
+    get(".repo-nav button:last-child").click();
+    await nextTick();
+    const search = get<HTMLInputElement>("#history-search");
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "f", ctrlKey: true, metaKey: true }),
+    );
+    await nextTick();
+    expect(document.activeElement).toBe(search);
+    search.value = "LEO";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+    expect(get('[aria-label="Resultados de búsqueda"]').textContent).toContain(
+      "Añade el filtro",
+    );
+    expect(
+      document.querySelector('[aria-label="Grafo de commits"]'),
+    ).toBeNull();
+    expect(get(".history-search [role=status]").textContent).toContain(
+      "Puede haber más",
+    );
+    expect(get(".results mark").textContent).toBe("Leo");
+    search.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    await nextTick();
+    expect(document.activeElement).toBe(get(".result-main"));
+    get<HTMLButtonElement>(".results .reveal").click();
+    await nextTick();
+    expect(search.value).toBe("");
+    expect(document.activeElement).toBe(get('[aria-label="Grafo de commits"]'));
+    expect(get('.commit-row[aria-selected="true"]').textContent).toContain(
+      "Añade el filtro",
+    );
+    search.value = "sin coincidencias";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+    expect(get('[aria-labelledby="history-title"]').textContent).toContain(
+      "Sin coincidencias",
+    );
+    expect(get('[aria-labelledby="history-title"]').textContent).toContain(
+      "Cargar más commits",
+    );
+  });
+
   it("lets long change lists fill the panel above the commit composer", async () => {
     const files = Array.from({ length: 10 }, (_, id) => ({
       ...demoStatus.files[0],
