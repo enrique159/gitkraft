@@ -18,6 +18,7 @@ pub enum Side {
     Untracked,
     Conflict,
     Commit,
+    Comparison,
 }
 
 #[derive(Serialize)]
@@ -42,8 +43,11 @@ pub async fn read(
     }
     let maximum = blocks * BLOCK_BYTES;
     let (mut command, raw, original) = match side {
-        Side::Commit => {
-            let snapshot = session.commit.lock().await;
+        Side::Commit | Side::Comparison => {
+            let snapshot = match side {
+                Side::Comparison => session.comparison.lock().await,
+                _ => session.commit.lock().await,
+            };
             let snapshot = snapshot
                 .as_ref()
                 .filter(|value| value.version == version)

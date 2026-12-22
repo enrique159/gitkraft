@@ -66,7 +66,7 @@ impl Git {
             let _permit = self.slots.acquire().await.map_err(|_| Error::Cancelled)?;
             timeout(
                 Duration::from_secs(10),
-                run(root, args, limit, pin_worktree, None),
+                run(root, args, limit, pin_worktree, None, false),
             )
             .await
             .map_err(|_| Error::GitTimeout)?
@@ -82,6 +82,21 @@ impl Git {
         .await
     }
 
+    pub async fn remote<S: AsRef<OsStr>>(
+        &self,
+        root: &Path,
+        args: &[S],
+        pin_worktree: bool,
+    ) -> Result<Output, Error> {
+        let _permit = self.slots.acquire().await.map_err(|_| Error::Cancelled)?;
+        timeout(
+            Duration::from_secs(300),
+            run(root, args, 64 * 1024, pin_worktree, Some(&[]), true),
+        )
+        .await
+        .map_err(|_| Error::GitTimeout)?
+    }
+
     pub async fn run_input<S: AsRef<OsStr>>(
         &self,
         root: &Path,
@@ -95,7 +110,7 @@ impl Git {
             let _permit = self.slots.acquire().await.map_err(|_| Error::Cancelled)?;
             timeout(
                 Duration::from_secs(10),
-                run(root, args, limit, pin_worktree, Some(input)),
+                run(root, args, limit, pin_worktree, Some(input), false),
             )
             .await
             .map_err(|_| Error::GitTimeout)?
@@ -118,6 +133,7 @@ async fn run<S: AsRef<OsStr>>(
     limit: usize,
     pin_worktree: bool,
     input: Option<&[u8]>,
+    remote: bool,
 ) -> Result<Output, Error> {
     let path = git::executable().ok_or(Error::GitUnavailable)?;
     let mut command = Command::new(path);
@@ -135,12 +151,31 @@ async fn run<S: AsRef<OsStr>>(
     if pin_worktree {
         command.env("GIT_WORK_TREE", root);
     }
+    if remote {
+        command
+            .env(
+                "GIT_SSH_COMMAND",
+                "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes",
+            )
+            .env("GIT_SSL_NO_VERIFY", "0")
+            .env("GIT_ASKPASS", "")
+            .env("SSH_ASKPASS", "")
+            .args([
+                "-c",
+                "credential.interactive=false",
+                "-c",
+                "http.sslVerify=true",
+            ]);
+    }
     let mut child = command
         .current_dir(root)
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_ALLOW_PROTOCOL", "")
+        .env(
+            "GIT_ALLOW_PROTOCOL",
+            if remote { "https:ssh:file" } else { "" },
+        )
         .args([
             "--no-pager",
             "--no-optional-locks",

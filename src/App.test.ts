@@ -11,7 +11,11 @@ import {
 } from "./shared/ipc/repository-demo";
 import fixtures from "./shared/ipc/fixtures.json";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({
+  Channel: class {},
+  invoke: vi.fn(),
+  isTauri: vi.fn(),
+}));
 
 function mountApp() {
   const app = createApp(App);
@@ -202,21 +206,182 @@ describe("Welcome view", () => {
   });
 });
 
-describe("Repository inspection", () => {
-  it("searches loaded commits without drawing misleading graph connections", async () => {
-    ipc.mockImplementation(async (command, args) => {
+describe("Quick branch picker", () => {
+  const rows = [demoHistory.rows[0]!, demoHistory.rows[1]!] as const;
+  const refs = rows.map((row, index) => ({
+    name: `refs/heads/${index ? "filtros" : "main"}`,
+    id: row.id,
+    target: row.id,
+    upstream: null,
+    symbolic: false,
+  }));
+  const inventory = {
+    version: "reviewed",
+    branch: refs[0]!.name,
+    head: refs[0]!.id,
+    refs,
+    remotes: [],
+    ahead: null,
+    behind: null,
+    branchTips: refs.map((ref, index) => ({
+      name: ref.name,
+      id: ref.id,
+      author: rows[index]!.author,
+      subject: rows[index]!.subject,
+      timestamp: null,
+    })),
+  };
+
+  it("loads on demand, filters local tips and refreshes after a rejected and then successful switch", async () => {
+    let attempts = 0;
+    ipc.mockImplementation(async (command) => {
       if (command === "get_app_settings") return defaultSettings;
       if (command === "open_repository") return demoRepository;
-      if (command === "get_status") return demoStatus;
-      if (command === "list_commits") return { ...demoHistory, cursor: "more" };
-      if (command === "get_commit")
-        return demoCommit((args as { id: string }).id, null);
+      if (command === "get_status")
+        return {
+          ...demoStatus,
+          files: [],
+          branch: attempts === 2 ? "filtros" : "main",
+        };
+      if (command === "list_commits") return demoHistory;
+      if (command === "collaboration_state") return inventory;
+      if (command === "update_collaboration") {
+        if (++attempts === 1) throw "BRANCH_BLOCKED";
+        return { ...inventory, branch: refs[1]!.name, head: refs[1]!.id };
+      }
       return fixtures.success;
     });
     app = mountApp();
     get(".primary").click();
     await flushPromises();
-    get(".repo-nav button:last-child").click();
+    expect(ipc).not.toHaveBeenCalledWith(
+      "collaboration_state",
+      expect.anything(),
+    );
+    const trigger = get(".branch-trigger");
+    trigger.click();
+    await flushPromises();
+    const input = get<HTMLInputElement>(".branch-dropdown input");
+    expect(document.activeElement).toBe(input);
+    expect(get(".branch-option[data-current=true]").textContent).toContain(
+      "main",
+    );
+    expect(ipc).toHaveBeenCalledWith("collaboration_state", {
+      repoId: demoRepository.id,
+      includeBranchTips: true,
+    });
+    input.value = "no existe";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+    expect(get(".branch-dropdown").textContent).toContain(
+      "Sin ramas que coincidan",
+    );
+    input.value = "FILT";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+    expect(get(".branch-option").textContent).toContain("Leo");
+    expect(get(".branch-option").textContent).toContain(
+      "Añade el filtro por prioridad",
+    );
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    await flushPromises();
+    expect(get(".branch-error").textContent).toContain("Git protegió");
+    expect(ipc).toHaveBeenCalledWith(
+      "update_collaboration",
+      expect.objectContaining({
+        expectedVersion: "reviewed",
+        action: { kind: "switchBranch", name: "refs/heads/filtros" },
+      }),
+    );
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    await flushPromises();
+    expect(attempts).toBe(2);
+    expect(trigger.textContent).toContain("filtros");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("asks for confirmation with local changes and lets Escape return to the branch button", async () => {
+    ipc.mockImplementation(async (command) => {
+      if (command === "get_app_settings") return defaultSettings;
+      if (command === "open_repository") return demoRepository;
+      if (command === "get_status") return demoStatus;
+      if (command === "list_commits") return demoHistory;
+      if (command === "collaboration_state") return inventory;
+      return fixtures.success;
+    });
+    app = mountApp();
+    get(".primary").click();
+    await flushPromises();
+    const trigger = get(".branch-trigger");
+    trigger.click();
+    await flushPromises();
+    const input = get(".branch-dropdown input");
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    );
+    await nextTick();
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    await nextTick();
+    expect(get("dialog.branch-review[open]").textContent).toContain(
+      "Hay cambios locales",
+    );
+    expect(ipc).not.toHaveBeenCalledWith(
+      "update_collaboration",
+      expect.anything(),
+    );
+    get("dialog.branch-review button").click();
+    await nextTick();
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    await nextTick();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+  });
+});
+
+describe("Repository inspection", () => {
+  it("searches the complete history and anchors the graph outside the loaded page", async () => {
+    const match = demoHistory.rows.find((row) => row.author === "Leo")!;
+    ipc.mockImplementation(async (command, args) => {
+      if (command === "get_app_settings") return defaultSettings;
+      if (command === "open_repository") return demoRepository;
+      if (command === "get_status") return demoStatus;
+      if (command === "list_commits") {
+        if ((args as { anchor?: string }).anchor === match.id)
+          return { version: "anchor", cursor: null, rows: [match] };
+        return {
+          ...demoHistory,
+          cursor: "more",
+          rows: demoHistory.rows.filter((row) => row.id !== match.id),
+        };
+      }
+      if (command === "get_commit")
+        return demoCommit((args as { id: string }).id, null);
+      if (command === "search_history") {
+        const { term, cursor } = args as {
+          term: string;
+          cursor: string | null;
+        };
+        if (term === "leo" && !cursor)
+          return { version: "search", cursor: "scan-more", rows: [] };
+        if (term === "leo")
+          return { version: "search", cursor: null, rows: [match] };
+        return { version: "empty", cursor: null, rows: [] };
+      }
+      return fixtures.success;
+    });
+    app = mountApp();
+    get(".primary").click();
+    await flushPromises();
+    get(".repo-nav button:nth-child(2)").click();
     await nextTick();
     const search = get<HTMLInputElement>("#history-search");
     window.dispatchEvent(
@@ -226,35 +391,38 @@ describe("Repository inspection", () => {
     expect(document.activeElement).toBe(search);
     search.value = "LEO";
     search.dispatchEvent(new Event("input", { bubbles: true }));
-    await nextTick();
-    expect(get('[aria-label="Resultados de búsqueda"]').textContent).toContain(
-      "Añade el filtro",
+    await vi.waitFor(() =>
+      expect(get(".results mark").textContent).toBe("Leo"),
     );
     expect(
       document.querySelector('[aria-label="Grafo de commits"]'),
     ).toBeNull();
-    expect(get(".history-search [role=status]").textContent).toContain(
-      "Puede haber más",
+    expect(ipc).toHaveBeenCalledWith(
+      "search_history",
+      expect.objectContaining({ cursor: "scan-more" }),
     );
-    expect(get(".results mark").textContent).toBe("Leo");
     search.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
     await nextTick();
     expect(document.activeElement).toBe(get(".result-main"));
     get<HTMLButtonElement>(".results .reveal").click();
-    await nextTick();
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(
+        get('[aria-label="Grafo de commits"]'),
+      ),
+    );
     expect(search.value).toBe("");
-    expect(document.activeElement).toBe(get('[aria-label="Grafo de commits"]'));
     expect(get('.commit-row[aria-selected="true"]').textContent).toContain(
       "Añade el filtro",
     );
+    expect(get('[aria-labelledby="history-title"]').textContent).toContain(
+      "Volver al historial",
+    );
     search.value = "sin coincidencias";
     search.dispatchEvent(new Event("input", { bubbles: true }));
-    await nextTick();
-    expect(get('[aria-labelledby="history-title"]').textContent).toContain(
-      "Sin coincidencias",
-    );
-    expect(get('[aria-labelledby="history-title"]').textContent).toContain(
-      "Cargar más commits",
+    await vi.waitFor(() =>
+      expect(get('[aria-labelledby="history-title"]').textContent).toContain(
+        "Sin coincidencias",
+      ),
     );
   });
 
@@ -446,7 +614,7 @@ describe("Repository inspection", () => {
     resolveOld(demoStatus);
     await flushPromises();
     expect(get("h1").textContent?.trim()).toBe("Segundo");
-    expect(get(".repo-context").textContent).toContain("actual");
+    expect(get(".branch-trigger").textContent).toContain("actual");
     expect(get(".collection-body").textContent).toContain(
       "Sin cambios locales",
     );

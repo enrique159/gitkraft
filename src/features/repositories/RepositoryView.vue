@@ -1,6 +1,22 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, onMounted, onBeforeUnmount } from "vue";
-import type { Repository } from "../../shared/ipc/repository";
+import {
+  computed,
+  nextTick,
+  ref,
+  shallowRef,
+  watch,
+  onMounted,
+  onBeforeUnmount,
+} from "vue";
+import {
+  repositoryError,
+  searchHistory,
+  type Page,
+  type Repository,
+} from "../../shared/ipc/repository";
+import BranchPicker from "./BranchPicker.vue";
+import CollaborationDialog from "./CollaborationDialog.vue";
+import RevisionComparison from "./RevisionComparison.vue";
 import AppIcon from "../../shared/ui/AppIcon.vue";
 import HistoryList from "../history/HistoryList.vue";
 import HistorySearchResults from "../history/HistorySearchResults.vue";
@@ -11,6 +27,8 @@ import { endpoints, useInspection } from "./useInspection";
 const props = defineProps<{
   repository: Repository;
   opening: boolean;
+  desktop: boolean;
+  reportProgress: (id: string, message: string) => void;
   error: string;
   identityConfigured: boolean;
 }>();
@@ -30,6 +48,7 @@ const {
   createError,
   history,
   historyBusy,
+  historyAnchor,
   historyError,
   localSelection,
   localFile,
@@ -57,6 +76,8 @@ const {
   preview,
 } = useInspection(props.repository.id, () => props.opening);
 const inspector = ref<HTMLElement>();
+const collaborationDialog = ref<InstanceType<typeof CollaborationDialog>>();
+const revisionComparison = ref<InstanceType<typeof RevisionComparison>>();
 const historyList = ref<InstanceType<typeof HistoryList>>();
 const historySearchInput = ref<HTMLInputElement>();
 const resultList = ref<InstanceType<typeof HistorySearchResults>>();
@@ -89,8 +110,10 @@ function searchShortcut(event: KeyboardEvent) {
   event.preventDefault();
   focusSearch();
 }
-function revealCommit(id: string) {
-  if (!history.value?.rows.some((row) => row.id === id)) return;
+async function revealCommit(id: string) {
+  if (!history.value?.rows.some((row) => row.id === id)) {
+    if (!props.desktop || !(await readHistory(false, id))) return;
+  }
   historySearch.value = "";
   mobileDetail.value = false;
   void readCommit(id);
@@ -99,9 +122,72 @@ function revealCommit(id: string) {
 const searchTerm = computed(() =>
   historySearch.value.trim().toLocaleLowerCase(),
 );
+const searched = shallowRef<Page>();
+const searchBusy = ref(false);
+const searchError = ref("");
+let searchGeneration = 0;
+let searchQueue = Promise.resolve();
+
+function requestSearch(more = false) {
+  const term = searchTerm.value;
+  const generation = searchGeneration;
+  const previous = more ? searched.value : undefined;
+  if (
+    !term ||
+    !props.desktop ||
+    (more && (!previous?.cursor || searchBusy.value))
+  )
+    return;
+  searchBusy.value = true;
+  searchError.value = "";
+  searchQueue = searchQueue.then(async () => {
+    if (generation !== searchGeneration) return;
+    try {
+      let cursor = previous?.cursor ?? null;
+      let next: Page;
+      // Empty internal pages are traversed without requiring a click.
+      do {
+        next = await searchHistory(props.repository.id, term, cursor);
+        if (generation !== searchGeneration) return;
+        cursor = next.cursor;
+      } while (!next.rows.length && cursor);
+      searched.value = previous
+        ? { ...next, rows: [...previous.rows, ...next.rows] }
+        : next;
+    } catch (reason) {
+      if (generation === searchGeneration)
+        searchError.value = repositoryError(reason);
+    } finally {
+      if (generation === searchGeneration) searchBusy.value = false;
+    }
+  });
+}
+
+watch(
+  [searchTerm, () => history.value?.version],
+  ([term], previous, cleanup) => {
+    if (!props.desktop) return;
+    // Anchoring the graph while returning from search does not restart a cleared query.
+    ++searchGeneration;
+    searched.value = undefined;
+    searchError.value = "";
+    searchBusy.value = !!term;
+    if (!term) return;
+    const timer = setTimeout(
+      () => requestSearch(),
+      previous?.[0] === term ? 0 : 180,
+    );
+    cleanup(() => clearTimeout(timer));
+  },
+);
+onBeforeUnmount(() => {
+  ++searchGeneration;
+});
+
 const searchResults = computed(() => {
   const term = searchTerm.value;
   if (!term) return [];
+  if (props.desktop) return searched.value?.rows ?? [];
   return (history.value?.rows ?? []).filter((row) =>
     [row.subject, row.author, row.id, ...row.refs].some((value) =>
       value.toLocaleLowerCase().includes(term),
@@ -295,22 +381,37 @@ function commitShortcut(event: KeyboardEvent) {
     :data-detail="mobileDetail && canInspect"
   >
     <div class="repo-bar">
-      <div class="repo-identity">
-        <div class="repository-icon"><AppIcon name="folder" /></div>
-        <div>
-          <h1 id="repo-name" :title="repository.root">
-            <bdi>{{ repository.name }}</bdi>
-          </h1>
-          <div class="repo-context">
-            <AppIcon name="branch" /><bdi>{{
-              branch || "Branch pendiente"
-            }}</bdi>
-            <span v-if="status && !status.head">· Sin commits</span>
-            <span v-if="status?.operation" class="operation"
-              >{{ status.operation }} en curso</span
+      <div class="repo-leading">
+        <div class="repo-identity">
+          <div class="repository-icon"><AppIcon name="folder" /></div>
+          <div class="repo-heading">
+            <h1 id="repo-name" :title="repository.root">
+              <bdi>{{ repository.name }}</bdi>
+            </h1>
+            <div
+              v-if="!desktop || (status && !status.head) || status?.operation"
+              class="repo-context"
             >
+              <template v-if="!desktop">
+                <AppIcon name="branch" /><bdi>{{
+                  branch || "Branch pendiente"
+                }}</bdi>
+              </template>
+              <span v-if="status && !status.head">Sin commits</span>
+              <span v-if="status?.operation" class="operation"
+                >{{ status.operation }} en curso</span
+              >
+            </div>
           </div>
         </div>
+        <BranchPicker
+          v-if="desktop"
+          :repo-id="repository.id"
+          :branch="branch"
+          :changed-files="status?.files.length ?? 0"
+          :disabled="opening || mutationBusy || createBusy"
+          @refreshed="refresh"
+        />
       </div>
       <div class="repo-actions">
         <button
@@ -368,6 +469,9 @@ function commitShortcut(event: KeyboardEvent) {
           @click="switchView('history')"
         >
           <AppIcon name="branch" /> Historial
+        </button>
+        <button v-if="desktop" @click="collaborationDialog?.show()">
+          <AppIcon name="branch" /> Colaboración
         </button>
       </nav>
       <section
@@ -558,8 +662,26 @@ function commitShortcut(event: KeyboardEvent) {
       >
         <div class="panel-bar">
           <h2 id="history-title">Historial</h2>
+          <button
+            v-if="desktop"
+            class="control"
+            @click="
+              revisionComparison?.show(
+                commit?.parent ?? '',
+                commit?.id ?? status?.head ?? '',
+              )
+            "
+          >
+            Comparar revisiones
+          </button>
           <span role="status">
             <template v-if="historyBusy">Cargando…</template>
+            <template v-else-if="desktop && searchTerm">
+              {{ searchResults.length }}
+              {{
+                searchResults.length === 1 ? "coincidencia" : "coincidencias"
+              }}
+            </template>
             <template v-else-if="history?.rows.length">
               <template v-if="searchTerm"
                 >{{ searchResults.length }} de
@@ -584,7 +706,11 @@ function commitShortcut(event: KeyboardEvent) {
               ref="historySearchInput"
               v-model="historySearch"
               type="search"
-              aria-label="Buscar en commits cargados"
+              :aria-label="
+                desktop
+                  ? 'Buscar en el historial'
+                  : 'Buscar en commits cargados'
+              "
               placeholder="Asunto, autor, referencia o ID"
               @input="mobileDetail = false"
               @keydown.esc.prevent="clearSearch"
@@ -600,7 +726,18 @@ function commitShortcut(event: KeyboardEvent) {
             </button>
             <kbd v-else aria-hidden="true">{{ mac ? "⌘ F" : "Ctrl F" }}</kbd>
           </div>
-          <p v-if="searchTerm && history.cursor" role="status">
+          <p v-if="desktop && searchBusy" role="status">
+            Buscando en el historial…
+          </p>
+          <p v-if="desktop && searchError" role="alert">{{ searchError }}</p>
+          <button
+            v-if="desktop && searchError"
+            class="control"
+            @click="requestSearch()"
+          >
+            Reiniciar búsqueda
+          </button>
+          <p v-if="!desktop && searchTerm && history.cursor" role="status">
             Puede haber más coincidencias al cargar otros commits.
           </p>
         </div>
@@ -615,7 +752,7 @@ function commitShortcut(event: KeyboardEvent) {
             @select="chooseCommit"
             @reveal="revealCommit"
           />
-          <div v-else class="no-results">
+          <div v-else-if="!searchBusy && !searchError" class="no-results">
             <AppIcon name="search" />
             <strong>Sin coincidencias</strong>
             <p class="panel-message">
@@ -637,7 +774,31 @@ function commitShortcut(event: KeyboardEvent) {
         <p v-else-if="history" class="panel-message empty-panel">
           Aún no hay commits en las referencias de este repositorio.
         </p>
-        <div v-if="history?.cursor" class="panel-foot">
+        <div v-if="desktop && historyAnchor && !searchTerm" class="panel-foot">
+          <button
+            class="control"
+            :disabled="historyBusy"
+            @click="readHistory(false, null)"
+          >
+            Volver al historial de todas las referencias
+          </button>
+        </div>
+        <div
+          v-if="desktop && searchTerm && searched?.cursor"
+          class="panel-foot"
+        >
+          <button
+            class="control"
+            :disabled="searchBusy"
+            @click="requestSearch(true)"
+          >
+            Cargar más coincidencias
+          </button>
+        </div>
+        <div
+          v-if="history?.cursor && (!desktop || !searchTerm)"
+          class="panel-foot"
+        >
           <button
             class="control"
             :aria-disabled="historyBusy"
@@ -865,6 +1026,20 @@ function commitShortcut(event: KeyboardEvent) {
         </button>
       </div>
     </dialog>
+    <CollaborationDialog
+      v-if="desktop"
+      ref="collaborationDialog"
+      :repo-id="repository.id"
+      :repo-name="repository.name"
+      @refreshed="refresh"
+      :report-progress="reportProgress"
+      @compare="(base, target) => revisionComparison?.show(base, target)"
+    />
+    <RevisionComparison
+      v-if="desktop"
+      ref="revisionComparison"
+      :repo-id="repository.id"
+    />
   </main>
 </template>
 
@@ -876,6 +1051,7 @@ function commitShortcut(event: KeyboardEvent) {
   min-height: 0;
 }
 .repo-bar {
+  position: relative;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -885,6 +1061,7 @@ function commitShortcut(event: KeyboardEvent) {
   background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
+.repo-leading,
 .repo-identity,
 .repo-actions,
 .repo-context {
@@ -892,9 +1069,18 @@ function commitShortcut(event: KeyboardEvent) {
   align-items: center;
   gap: 8px;
 }
+.repo-leading {
+  flex: 1;
+  min-width: 0;
+  gap: 14px;
+}
+.repo-heading {
+  min-width: 0;
+}
 .repo-identity {
   gap: 10px;
   min-width: 0;
+  max-width: min(55%, 280px);
 }
 .repository-icon {
   display: grid;
@@ -908,6 +1094,9 @@ function commitShortcut(event: KeyboardEvent) {
   border-radius: 9px;
 }
 .repo-identity h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 17px;
   font-weight: 660;
   letter-spacing: -0.02em;
@@ -929,6 +1118,7 @@ function commitShortcut(event: KeyboardEvent) {
   padding-inline: 5px;
 }
 .repo-actions {
+  flex: none;
   flex-wrap: wrap;
 }
 .repo-actions svg {
@@ -1356,7 +1546,11 @@ time {
 }
 @media (max-width: 780px) {
   .repo-bar {
+    gap: 8px;
     padding-inline: 12px;
+  }
+  .repo-leading {
+    gap: 8px;
   }
   .workbench {
     grid-template-columns: minmax(0, 1fr);
@@ -1364,6 +1558,7 @@ time {
   }
   .repo-nav {
     flex-direction: row;
+    flex-wrap: wrap;
     border-right: 0;
     border-bottom: 1px solid var(--line);
     padding: 6px 8px;

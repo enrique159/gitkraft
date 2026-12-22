@@ -27,6 +27,8 @@ En la vista Cambios, el área de archivos se desplaza por separado y el composit
 
 El compositor ocupa el ancho de la columna hasta sus bordes. Su control lo contrae en una barra horizontal y vuelve a expandirlo sin perder el mensaje. La última actualización se muestra en la cabecera y el campo indica su propósito dentro del propio cuadro.
 
+En escritorio, la barra del repositorio muestra la rama actual junto al nombre del repositorio. El botón abre un selector con las ramas locales, un filtro por nombre y un resumen del último commit de cada rama. La rama actual aparece primero y el resto se ordena por fecha del commit. Las flechas recorren el listado, Intro selecciona y Esc devuelve el foco al botón.
+
 ## Jerarquía y acabado
 
 - Reservar el contraste más alto para la selección, el código y la acción principal del panel. Evitar que una acción remota compita con «Confirmar» mientras se revisa el índice.

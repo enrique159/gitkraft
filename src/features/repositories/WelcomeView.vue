@@ -14,6 +14,7 @@ defineProps<{
 defineEmits<{
   open: [];
   initialize: [];
+  clone: [];
   openRecent: [id: number];
   removeRecent: [id: number];
   clearRecents: [];
@@ -49,6 +50,14 @@ defineEmits<{
         @click="$emit('initialize')"
       >
         Inicializar repositorio
+      </button>
+      <button
+        v-if="desktop"
+        class="control initialize-action"
+        :disabled="opening"
+        @click="$emit('clone')"
+      >
+        Clonar repositorio
       </button>
       <section
         v-if="recents.length"

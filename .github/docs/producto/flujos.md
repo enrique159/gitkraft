@@ -42,12 +42,20 @@ Cada listado permite preparar o retirar los archivos disponibles en lotes de has
 
 ## Cambiar de rama
 
+El selector junto al nombre del repositorio permite elegir una rama local desde cualquier vista. Con cambios locales, pide confirmar la rama de destino. Tras la operación, actualiza el estado y el historial. Si Git rechaza el cambio, muestra el diagnóstico y permite revisar de nuevo la lista.
+
 Mostrar rama actual, destino y cambios locales. Dejar que Git determine si el cambio es viable. Si hay archivos que serían sobrescritos, mantener la rama y ofrecer revisar, guardar temporalmente o confirmar. No ejecutar un stash automático. Si otra copia de trabajo tiene ocupada la rama, indicar dónde se usa y permitir abrirla.
+
+## Ramas, etiquetas y remotos
+
+En Colaboración, elegir la rama local antes de cambiarla, renombrarla, borrarla o editar su seguimiento. GitKraft confirma la rama y sus efectos antes de cambiar o borrar. Las etiquetas se crean sobre un commit elegido. Un mensaje convierte la etiqueta en anotada. Se puede publicar una sola etiqueta a la vez en un remoto elegido.
+
+Para clonar, elegir una URL HTTPS o SSH o seleccionar un remoto local. Confirmar el origen efectivo y una carpeta vacía fuera de otro repositorio. Para HTTPS y SSH la aplicación usa las credenciales de Git y el agente SSH del equipo. Si falta acceso, muestra un diagnóstico y permite corregir la configuración antes de reintentar.
 
 ## Sincronizar
 
 - **Obtener (fetch).** Identificar el remoto y actualizar referencias de seguimiento. Mostrar la fecha de la última consulta. La divergencia se calcula frente a los datos locales conocidos.
-- **Integrar.** Mostrar origen, destino y estrategia. Si el destino puede avanzar directamente, ofrecer ese recorrido. En divergencia, mostrar los commits de ambos lados antes de elegir merge o rebase cuando estén disponibles.
+- **Integrar.** Mostrar origen, destino y estrategia. Si el destino puede avanzar directamente, ofrecer ese recorrido. En divergencia, deshabilitar el avance directo y permitir consultar los commits y diferencias de ambos lados. La integración guiada se incorpora en H4.
 - **Publicar (push).** Mostrar remoto, referencia de destino y commits salientes. Si falta seguimiento, pedir un destino. Si se rechaza el envío, ofrecer obtener y comparar. Nunca reintentar automáticamente con fuerza.
 - **Sin conexión.** Mantener la inspección local disponible. Si falta un objeto en un clon parcial, explicar que hace falta descargarlo antes de continuar.
 

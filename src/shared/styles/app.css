@@ -548,3 +548,38 @@ dialog p {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.collaboration-heading,
+.collaboration-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.collaboration-heading {
+  justify-content: space-between;
+  margin-bottom: 0.8rem;
+}
+
+.collaboration-heading h2 {
+  margin: 0;
+}
+
+.collaboration-grid,
+.collaboration-field {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.collaboration-field :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line, GrayText);
+  border-radius: 0.4rem;
+  padding: 0.4rem 0.5rem;
+}

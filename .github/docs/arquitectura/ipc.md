@@ -18,13 +18,19 @@ En H1, la [capacidad main](../../../src-tauri/capabilities/main.json) autoriza �
 | `remove_recent_repository` / `clear_recent_repositories` | `id` o sin argumentos                                                  | Estado actualizado de la lista                                                                                           |
 | `close_repository`                                       | `repoId`                                                               | Libera la sesión si coincide con la activa                                                                               |
 | `get_status`                                             | `repoId`                                                               | `version`, `indexVersion`, `head`, `branch`, `operation` y `files` con estado por lado                                   |
-| `list_commits`                                           | `repoId`, `cursor`, `knownVersion`                                     | `version`, `rows` y `cursor` opcional. Una actualización con la misma versión devuelve `rows` vacío y conserva el cursor |
+| `list_commits`                                           | `repoId`, `cursor`, `knownVersion` y `anchor` opcionales                                     | `version`, `rows` y `cursor` opcional. Una actualización con la misma versión devuelve `rows` vacío y conserva el cursor |
 | `get_commit`                                             | `repoId`, `id` y `parent` opcional                                     | Detalle, padres, base elegida, `version` y archivos                                                                      |
 | `get_diff`                                               | `request` con `repoId`, `side`, `version`, `fileId`, `blocks`          | `kind`, `text`, `truncated`, `canExpand` y revisión del archivo pendiente cuando corresponda                             |
 | `stage_files` / `unstage_files`                          | `repoId`, `expectedVersion`, IDs y revisión de los archivos pendientes | Estado local actualizado                                                                                                 |
 | `create_commit`                                          | `repoId`, `expectedHead`, `expectedIndexVersion`, `message`            | ID completo del commit y estado local actualizado                                                                        |
+| `clone_repository` | `source` opcional y canal `progress` | Sesión nueva o `null` al cancelar un selector o la confirmación |
+| `collaboration_state` | `repoId` y `includeBranchTips` opcional | Versión y vista de HEAD, referencias, seguimiento, remotos y divergencia conocida. El selector rápido solicita además autor, fecha y asunto del commit de cada rama local |
+| `update_collaboration` | `repoId`, `expectedVersion`, `action` tipada y canal `progress` | Inventario actualizado tras una operación de ramas, etiquetas, remotos o sincronización |
+| `preview_exchange` | `request` con sesión, inventario esperado, remoto, referencias y `forPush` | Hasta veinte commits por lado según las referencias locales conocidas |
+| `search_history` | `repoId`, `term`, `cursor` opcional | Página de coincidencias y cursor independiente del grafo. Puede devolver una página vacía con cursor |
+| `compare_revisions` | `repoId`, `base` y `target` con identificadores completos | Revisión base, destino, versión y archivos de la comparación |
 
-`side` admite `index`, `worktree`, `untracked`, `conflict` y `commit`. `fileId` se resuelve dentro de la instantánea correspondiente. `blocks` admite de uno a cuatro y vuelve a leer el prefijo con un límite mayor. Las sesiones se limitan a la ventana principal. Un cambio de repositorio cancela los procesos asociados a la sesión anterior. Los fallos de lectura devuelven un código sin salida del subproceso. El modo web usa datos sintéticos en memoria.
+`side` admite `index`, `worktree`, `untracked`, `conflict`, `commit` y `comparison`. `fileId` se resuelve dentro de la instantánea correspondiente. `blocks` admite de uno a cuatro y vuelve a leer el prefijo con un límite mayor. Las sesiones se limitan a la ventana principal. Un cambio de repositorio cancela las lecturas de la sesión anterior. Una transferencia explícita ya iniciada conserva la ubicación original y emite progreso asociado a esa operación. Los fallos de lectura devuelven un código sin salida del subproceso. El modo web usa datos sintéticos en memoria.
 
 ## Transporte
 
@@ -80,6 +86,12 @@ Si el archivo en disco cambió, rechazar la petición antes de modificar el índ
 | `NOTHING_TO_COMMIT`                      | Preparar al menos un archivo antes de crear el commit            |
 | `INVALID_REQUEST`                        | Corregir la entrada o volver a abrir la vista vigente            |
 | `AUTH_REQUIRED`                          | Explicar cómo comprobar el mecanismo de credenciales             |
+| `INVALID_REMOTE` | Corregir nombre o destino efectivo del remoto |
+| `REMOTE_FAILED` | Revisar conectividad, destino y confianza del servidor |
+| `PUSH_REJECTED` | Obtener y comparar antes de reintentar |
+| `DIVERGED` | Mostrar commits de ambos lados y bloquear el avance directo |
+| `BRANCH_BLOCKED` | Revisar cambios locales, operación activa y otras copias de trabajo |
+| `CLONE_DESTINATION_NOT_EMPTY` | Elegir una carpeta de destino vacía |
 | `CONFLICT`                               | Abrir el flujo de resolución solo si Git confirma un conflicto   |
 | `LIMIT_REACHED`                          | Mostrar resumen y ofrecer una lectura acotada                    |
 | `CANCELLED`                              | Indicar hasta dónde llegó la operación                           |

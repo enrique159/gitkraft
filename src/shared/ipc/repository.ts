@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import {
   demoRepository,
   demoStatus,
@@ -61,7 +61,8 @@ export interface Commit {
   shallow: boolean;
   files: CommitFile[];
 }
-export type Side = "index" | "worktree" | "untracked" | "conflict" | "commit";
+export type LocalSide = "index" | "worktree" | "untracked" | "conflict";
+export type Side = LocalSide | "commit" | "comparison";
 export interface Diff {
   kind:
     "patch" | "untracked" | "binary" | "symlink" | "unsupported" | "conflict";
@@ -124,6 +125,20 @@ const errors = {
   NOTHING_TO_COMMIT: "No hay archivos staged para crear el commit.",
   CONFLICT:
     "Resuelve los conflictos o termina la operación activa antes de continuar.",
+  AUTH_REQUIRED:
+    "Git no pudo autenticarse. Revisa el gestor de credenciales de Git para HTTPS o las claves cargadas en tu agente SSH.",
+  REMOTE_FAILED:
+    "No se pudo completar la operación remota. Revisa el destino, la conexión y, para SSH, la identidad conocida del servidor.",
+  PUSH_REJECTED:
+    "El remoto rechazó el envío. Obtén sus cambios y compara las revisiones antes de reintentar.",
+  DIVERGED:
+    "Las ramas tienen commits distintos. Compara ambas puntas para revisar por qué no es posible el avance directo.",
+  BRANCH_BLOCKED:
+    "Git protegió la rama o los archivos locales. Revisa los cambios, las operaciones en curso y si la rama está en uso en otra copia.",
+  INVALID_REMOTE:
+    "Elige un remoto con un único destino HTTPS, SSH o una ruta local absoluta. Configura las credenciales fuera de la URL.",
+  CLONE_DESTINATION_NOT_EMPTY:
+    "Elige una carpeta vacía fuera de otros repositorios.",
   INVALID_REQUEST:
     "La solicitud no es válida. Actualiza el repositorio e inténtalo otra vez.",
 } as const;
@@ -303,9 +318,15 @@ export async function listCommits(
   repoId: string,
   cursor: string | null,
   knownVersion: string | null,
+  anchor?: string,
 ): Promise<Page> {
   return isTauri()
-    ? read("list_commits", page, { repoId, cursor, knownVersion })
+    ? read("list_commits", page, {
+        repoId,
+        cursor,
+        knownVersion,
+        ...(anchor ? { anchor } : {}),
+      })
     : demoHistory;
 }
 export async function getCommit(
@@ -357,4 +378,188 @@ export async function createCommit(
         commitId: "demo-commit",
         status: demoStatus,
       };
+}
+
+export interface Reference {
+  name: string;
+  id: string;
+  target: string | null;
+  upstream: string | null;
+  symbolic: boolean;
+}
+
+export interface Remote {
+  name: string;
+  fetchUrl: string | null;
+  pushUrl: string | null;
+  lastFetch: number | null;
+}
+
+export interface BranchTip {
+  name: string;
+  id: string;
+  author: string;
+  timestamp: number | null;
+  subject: string;
+}
+
+export interface Collaboration {
+  version: string;
+  branch: string | null;
+  head: string | null;
+  refs: Reference[];
+  branchTips?: BranchTip[];
+  remotes: Remote[];
+  ahead: number | null;
+  behind: number | null;
+}
+
+export type CollaborationAction =
+  | { kind: "createBranch"; name: string; start: string }
+  | {
+      kind:
+        | "switchBranch"
+        | "deleteBranch"
+        | "deleteTag"
+        | "removeRemote"
+        | "fetch";
+      name: string;
+    }
+  | { kind: "renameBranch"; name: string; destination: string }
+  | { kind: "setUpstream"; name: string; upstream: string | null }
+  | { kind: "createTag"; name: string; start: string; message: string | null }
+  | { kind: "addRemote" | "editRemote"; name: string; url: string }
+  | { kind: "integrate" }
+  | { kind: "push"; name: string; source: string; destination: string };
+
+export interface Comparison {
+  version: string;
+  base: string;
+  target: string;
+  files: CommitFile[];
+}
+
+const collaboration = shape({
+  version: string,
+  branch: nullable(string),
+  head: nullable(string),
+  ahead: nullable(integer),
+  behind: nullable(integer),
+  branchTips: (value) =>
+    value === undefined ||
+    array(
+      shape({
+        name: string,
+        id: string,
+        author: string,
+        timestamp: nullable(integer),
+        subject: string,
+      }),
+    )(value),
+  refs: array(
+    shape({
+      name: string,
+      id: string,
+      target: nullable(string),
+      upstream: nullable(string),
+      symbolic: boolean,
+    }),
+  ),
+  remotes: array(
+    shape({
+      name: string,
+      fetchUrl: nullable(string),
+      pushUrl: nullable(string),
+      lastFetch: nullable(integer),
+    }),
+  ),
+});
+const comparison = shape({
+  version: string,
+  base: string,
+  target: string,
+  files: array(shape({ ...file, status: string })),
+});
+
+type Progress = "transferring" | "refreshing";
+
+function progressChannel(onProgress: (stage: Progress) => void) {
+  const channel = new Channel<Progress>();
+  channel.onmessage = onProgress;
+  return channel;
+}
+
+export function cloneRepository(
+  source: string | null,
+  onProgress: (stage: Progress) => void,
+) {
+  return read<Repository | null>("clone_repository", nullable(repository), {
+    source,
+    progress: progressChannel(onProgress),
+  });
+}
+
+export function getCollaboration(repoId: string, includeBranchTips = false) {
+  return read<Collaboration>("collaboration_state", collaboration, {
+    repoId,
+    ...(includeBranchTips ? { includeBranchTips } : {}),
+  });
+}
+
+export function updateCollaboration(
+  repoId: string,
+  expectedVersion: string,
+  action: CollaborationAction,
+  onProgress: (stage: Progress) => void,
+) {
+  return read<Collaboration>("update_collaboration", collaboration, {
+    repoId,
+    expectedVersion,
+    action,
+    progress: progressChannel(onProgress),
+  });
+}
+
+export function searchHistory(
+  repoId: string,
+  term: string,
+  cursor: string | null,
+) {
+  return read<Page>("search_history", page, { repoId, term, cursor });
+}
+
+export function compareRevisions(repoId: string, base: string, target: string) {
+  return read<Comparison>("compare_revisions", comparison, {
+    repoId,
+    base,
+    target,
+  });
+}
+
+export interface ExchangePreview {
+  remoteKnown: boolean;
+  outgoing: { id: string; subject: string }[];
+  incoming: { id: string; subject: string }[];
+  truncated: boolean;
+}
+
+const previewCommit = shape({ id: string, subject: string });
+const exchangePreview = shape({
+  remoteKnown: boolean,
+  outgoing: array(previewCommit),
+  incoming: array(previewCommit),
+  truncated: boolean,
+});
+
+export function previewExchange(
+  repoId: string,
+  expectedVersion: string,
+  name: string,
+  source: string,
+  destination: string,
+  forPush: boolean,
+) {
+  return read<ExchangePreview>("preview_exchange", exchangePreview, {
+    request: { repoId, expectedVersion, name, source, destination, forPush },
+  });
 }

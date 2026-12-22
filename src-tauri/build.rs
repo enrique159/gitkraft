@@ -17,6 +17,12 @@ fn main() {
         "stage_files",
         "unstage_files",
         "create_commit",
+        "clone_repository",
+        "collaboration_state",
+        "update_collaboration",
+        "preview_exchange",
+        "search_history",
+        "compare_revisions",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("invalid Tauri build configuration");

@@ -4,6 +4,8 @@ Cliente gráfico de Git para escritorio con Tauri 2, Rust, Vue 3 y TypeScript.
 
 GitKraft permite abrir o inicializar un repositorio local, revisar sus cambios preparados y pendientes, y recorrer el grafo de commits. Puedes preparar o retirar archivos, configurar una identidad global para GitKraft y crear commits. La aplicación recuerda repositorios recientes por defecto; puedes cambiarlo en Configuración. Selecciona un archivo para ver su diff o un commit para consultar sus padres y archivos.
 
+Desde **Colaboración** puedes gestionar ramas, etiquetas y remotos, obtener cambios, integrarlos por avance directo y publicar. Para clonar, elige **Clonar repositorio** en la pantalla inicial. Para comparar revisiones o buscar en el historial disponible, abre **Historial**.
+
 ## Empezar
 
 Instala los [requisitos de desarrollo](.github/docs/ingenieria/entorno.md) y ejecuta en la raíz del proyecto

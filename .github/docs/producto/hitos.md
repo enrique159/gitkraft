@@ -2,7 +2,7 @@
 
 [Guía principal](../../agents-instructions.md) · [Alcance](alcance.md) · [Pruebas](../ingenieria/pruebas.md)
 
-Secuencia propuesta, sin fechas comprometidas. H0, H1 y H2 están completados en macOS arm64. H3 está en curso y H4 y H5 están pendientes. Cada uno añade un recorrido completo desde la interfaz hasta Git. Las mejoras de seguridad, accesibilidad y consumo forman parte de cada entrega.
+Secuencia propuesta, sin fechas comprometidas. H0, H1 y H2 están completados en macOS arm64. H3 está en verificación y H4 y H5 están pendientes. Cada uno añade un recorrido completo desde la interfaz hasta Git. Las mejoras de seguridad, accesibilidad y consumo forman parte de cada entrega.
 
 ## H0 · Base ejecutable
 
@@ -44,12 +44,14 @@ Secuencia propuesta, sin fechas comprometidas. H0, H1 y H2 están completados en
 
 ## H3 · Colaboración habitual
 
-- [ ] Crear, cambiar, renombrar y eliminar ramas; gestionar etiquetas y seguimiento.
-- [ ] Configurar remotos y clonar un repositorio.
-- [ ] Obtener cambios, integrar mediante avance directo y publicar, explicando divergencias y rechazos.
-- [ ] Buscar y filtrar el historial completo y comparar dos revisiones. Como primer paso, la interfaz filtra los commits ya cargados por asunto, autor, referencia o identificador y permite regresar al grafo; la búsqueda completa sigue pendiente.
-- [ ] Comprobar los recorridos de colaboración con Git real, teclado, temas y el paquete de escritorio; registrar resultados y rendimiento.
-- **Salida.** Dos clones de prueba intercambian commits mediante un remoto local. Si divergen, la aplicación explica por qué no puede avanzar directamente. Ante un rechazo al publicar, conserva el trabajo y ofrece inspeccionar las diferencias.
+**Implementado en macOS arm64 y pendiente de cerrar la verificación de autenticación.** El [paquete de escritorio](../ingenieria/pruebas.md#paquete-de-escritorio-de-h3) ya pasó el recorrido de colaboración con un remoto local.
+
+- [x] Crear, cambiar, renombrar y eliminar ramas locales. Configurar su seguimiento, gestionar etiquetas locales y publicar una etiqueta elegida.
+- [x] Configurar remotos y clonar. La aplicación admite HTTPS, SSH y rutas locales absolutas.
+- [x] Obtener cambios, integrar mediante avance directo y publicar, explicando divergencias y rechazos.
+- [x] Buscar en el historial disponible y comparar dos revisiones. La búsqueda usa los commits alcanzables desde las referencias conocidas y una paginación independiente del grafo.
+- [ ] Completar la matriz de autenticación HTTPS y SSH en el paquete nativo, con credenciales configuradas y sin acceso. El recorrido con Git real y remoto local, teclado, temas y las [medidas iniciales](../ingenieria/rendimiento.md#medidas-iniciales-de-h3) están registrados.
+- **Salida verificada con remoto local.** Dos clones de prueba intercambian commits y una etiqueta. Si divergen, la aplicación explica por qué no puede avanzar directamente. Ante un rechazo al publicar, conserva el trabajo y ofrece inspeccionar las diferencias.
 
 ## H4 · Integración y recuperación cotidiana
 

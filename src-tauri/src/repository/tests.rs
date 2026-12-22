@@ -578,3 +578,310 @@ fn rejected_commit_keeps_the_index_and_global_identity() {
         assert_eq!(identity.email.as_deref(), Some("fixture@example.invalid"));
     });
 }
+
+async fn collaborate(
+    session: &Session,
+    action: collaboration::Action,
+) -> Result<collaboration::Snapshot, Error> {
+    let current = collaboration::snapshot(session).await?;
+    collaboration::update(
+        session,
+        &current.version,
+        action,
+        &fixture_identity(),
+        |_| {},
+    )
+    .await
+}
+
+#[test]
+fn collaboration_exchanges_commits_and_single_tag_and_preserves_divergence() {
+    use collaboration::Action;
+    tauri::async_runtime::block_on(async {
+        let workspace = Fixture::new();
+        let remote = workspace.0.join("remoto bare");
+        let url = remote.to_str().unwrap();
+        workspace.git(&["init", "--bare", "--initial-branch=main", url]);
+
+        let a = Fixture::new();
+        a.write("base", b"base\n");
+        a.git(&["add", "base"]);
+        a.git(&["commit", "-m", "base"]);
+        let sa = a.open().await;
+        collaborate(
+            &sa,
+            Action::AddRemote {
+                name: "origin".into(),
+                url: url.into(),
+            },
+        )
+        .await
+        .unwrap();
+        let publish_branch = || Action::Push {
+            name: "origin".into(),
+            source: "refs/heads/main".into(),
+            destination: "refs/heads/main".into(),
+        };
+        collaborate(&sa, publish_branch()).await.unwrap();
+
+        let b = Fixture::new();
+        fs::remove_dir_all(b.0.join(".git")).unwrap();
+        collaboration::clone_into(&sa.git, &b.0, url, url)
+            .await
+            .unwrap();
+        let sb = b.open().await;
+        assert_eq!(b.git(&["rev-parse", "HEAD"]), a.git(&["rev-parse", "HEAD"]));
+        let initial = a.git(&["rev-parse", "HEAD"]).trim().to_owned();
+
+        let old = collaboration::snapshot(&sa).await.unwrap();
+        collaborate(
+            &sa,
+            Action::CreateBranch {
+                name: "refs/heads/topic".into(),
+                start: initial.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            collaboration::update(
+                &sa,
+                &old.version,
+                Action::DeleteBranch {
+                    name: "refs/heads/topic".into()
+                },
+                &fixture_identity(),
+                |_| {}
+            )
+            .await,
+            Err(Error::StateChanged)
+        ));
+        collaborate(
+            &sa,
+            Action::SwitchBranch {
+                name: "refs/heads/topic".into(),
+            },
+        )
+        .await
+        .unwrap();
+        collaborate(
+            &sa,
+            Action::RenameBranch {
+                name: "refs/heads/topic".into(),
+                destination: "refs/heads/renamed".into(),
+            },
+        )
+        .await
+        .unwrap();
+        collaborate(
+            &sa,
+            Action::SwitchBranch {
+                name: "refs/heads/main".into(),
+            },
+        )
+        .await
+        .unwrap();
+        collaborate(
+            &sa,
+            Action::DeleteBranch {
+                name: "refs/heads/renamed".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let fetch = || Action::Fetch {
+            name: "origin".into(),
+        };
+        collaborate(&sa, fetch()).await.unwrap();
+        collaborate(
+            &sa,
+            Action::SetUpstream {
+                name: "refs/heads/main".into(),
+                upstream: Some("refs/remotes/origin/main".into()),
+            },
+        )
+        .await
+        .unwrap();
+
+        a.git(&["config", "user.name", "Tag fixture"]);
+        a.git(&["config", "user.email", "tag@example.invalid"]);
+        collaborate(
+            &sa,
+            Action::CreateTag {
+                name: "refs/tags/v1".into(),
+                start: initial.clone(),
+                message: Some("release".into()),
+            },
+        )
+        .await
+        .unwrap();
+        collaborate(
+            &sa,
+            Action::CreateTag {
+                name: "refs/tags/local".into(),
+                start: initial.clone(),
+                message: None,
+            },
+        )
+        .await
+        .unwrap();
+        let publish_tag = || Action::Push {
+            name: "origin".into(),
+            source: "refs/tags/v1".into(),
+            destination: "refs/tags/v1".into(),
+        };
+        collaborate(&sa, publish_tag()).await.unwrap();
+        assert!(workspace
+            .git(&["--git-dir", url, "tag", "--list"])
+            .eq("v1\n"));
+        let published_tag = workspace.git(&["--git-dir", url, "rev-parse", "refs/tags/v1"]);
+        collaborate(
+            &sa,
+            Action::DeleteTag {
+                name: "refs/tags/v1".into(),
+            },
+        )
+        .await
+        .unwrap();
+        collaborate(
+            &sa,
+            Action::CreateTag {
+                name: "refs/tags/v1".into(),
+                start: initial,
+                message: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            collaborate(&sa, publish_tag()).await,
+            Err(Error::PushRejected)
+        ));
+        assert_eq!(
+            workspace.git(&["--git-dir", url, "rev-parse", "refs/tags/v1"]),
+            published_tag
+        );
+
+        a.write("shared", b"shared\n");
+        a.git(&["add", "shared"]);
+        a.git(&["commit", "-m", "share via GitKraft"]);
+        collaborate(&sa, publish_branch()).await.unwrap();
+        collaborate(&sb, fetch()).await.unwrap();
+        collaborate(&sb, Action::Integrate).await.unwrap();
+        assert_eq!(a.git(&["rev-parse", "HEAD"]), b.git(&["rev-parse", "HEAD"]));
+        assert!(b.git(&["tag", "--list"]).contains("v1"));
+
+        a.write("from-a", b"A\n");
+        a.git(&["add", "from-a"]);
+        a.git(&["commit", "-m", "divergence A"]);
+        b.write("from-b", b"B\n");
+        b.git(&["add", "from-b"]);
+        b.git(&["commit", "-m", "divergence B"]);
+        b.write("local", b"staged\n");
+        b.git(&["add", "local"]);
+        b.write("local", b"working\n");
+        let stage = b.git(&["show", ":local"]);
+        let head = b.git(&["rev-parse", "HEAD"]);
+        // B reviews publication before A advances the remote.
+        let reviewed = collaboration::snapshot(&sb).await.unwrap();
+        collaborate(&sa, publish_branch()).await.unwrap();
+        assert!(matches!(
+            collaboration::update(
+                &sb,
+                &reviewed.version,
+                publish_branch(),
+                &fixture_identity(),
+                |_| {}
+            )
+            .await,
+            Err(Error::PushRejected)
+        ));
+        collaborate(&sb, fetch()).await.unwrap();
+        assert!(matches!(
+            collaborate(&sb, Action::Integrate).await,
+            Err(Error::Diverged)
+        ));
+        assert_eq!(b.git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(
+            workspace.git(&["--git-dir", url, "rev-parse", "main"]),
+            a.git(&["rev-parse", "HEAD"])
+        );
+        assert_eq!(b.git(&["show", ":local"]), stage);
+        assert_eq!(fs::read(b.0.join("local")).unwrap(), b"working\n");
+    });
+}
+
+#[test]
+fn searches_beyond_graph_page_and_compares_in_both_directions() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        fixture.write("file", b"base\n");
+        fixture.git(&["add", "file"]);
+        fixture.git(&["commit", "-m", "unique needle"]);
+        let base = fixture.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        fixture.write("file", b"target\n");
+        fixture.git(&["add", "file"]);
+        fixture.git(&["commit", "-m", "target"]);
+        let target = fixture.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        let mut previous = target.clone();
+        for n in 0..105 {
+            previous = fixture
+                .git(&[
+                    "commit-tree",
+                    "HEAD^{tree}",
+                    "-p",
+                    &previous,
+                    "-m",
+                    &format!("commit {n}"),
+                ])
+                .trim()
+                .to_owned();
+        }
+        fixture.git(&["update-ref", "refs/heads/main", &previous]);
+        let session = fixture.open().await;
+        let graph =
+            serde_json::to_value(history::list(&session, None, None).await.unwrap()).unwrap();
+        assert!(!graph["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == base));
+        let search_started = Instant::now();
+        let search =
+            serde_json::to_value(history::search(&session, "NEEDLE", None).await.unwrap()).unwrap();
+        eprintln!(
+            "H3 search through 107 commits: {:?}",
+            search_started.elapsed()
+        );
+        assert_eq!(search["rows"][0]["id"], base);
+        let context = serde_json::to_value(
+            history::graph(&session, None, None, Some(&base))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(context["rows"][0]["id"], base);
+
+        for (left, right, removed, added) in [
+            (&base, &target, "-base", "+target"),
+            (&target, &base, "-target", "+base"),
+        ] {
+            let compare_started = Instant::now();
+            let compare =
+                serde_json::to_value(history::compare(&session, left, right).await.unwrap())
+                    .unwrap();
+            let version = compare["version"].as_str().unwrap();
+            let patch = diff::read(&session, diff::Side::Comparison, version, 0, 1)
+                .await
+                .unwrap()
+                .text;
+            eprintln!(
+                "H3 comparison and single-file patch: {:?}",
+                compare_started.elapsed()
+            );
+            assert!(patch.lines().any(|line| line == removed));
+            assert!(patch.lines().any(|line| line == added));
+        }
+    });
+}

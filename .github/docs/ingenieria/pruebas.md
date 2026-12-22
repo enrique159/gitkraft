@@ -19,7 +19,7 @@ Las [pruebas de inspección](../../../src-tauri/src/repository/tests.rs) constru
 
 H2 añade pruebas con Git real para inicializar una rama en una carpeta con archivos existentes, recordar recientes por defecto, persistir la identidad global de GitKraft, rechazar una vista previa obsoleta, retirar lo preparado conservando el disco, crear el primer commit, confirmar el índice de B mientras C permanece pendiente y conservar índice e identidad ante el rechazo de un hook. Vue comprueba la configuración global, la confirmación que muestra ambos diffs y que el borrador se mantiene ante un error. El usuario confirmó el recorrido en desarrollo con `npm run desktop`.
 
-El primer filtro de H3 tiene una prueba de Vue para el atajo de búsqueda, coincidencias por autor, ausencia de resultados, aviso de páginas pendientes y retorno al grafo con foco y selección. Se revisó la vista web en Chromium con datos de demostración a 1040 × 700, 800 × 640 y 640 × 650 px. Se comprobaron ambos temas, el resaltado, la navegación por teclado, la consulta sin resultados y el salto al grafo desde la lista y desde un padre. Quedan pendientes la revisión del paquete nativo, la búsqueda completa y las pruebas de colaboración de H3.
+H3 amplía la búsqueda a todo el historial disponible en escritorio. La prueba de Vue cubre el atajo, una página de búsqueda sin coincidencias que conserva su cursor y el retorno con foco al grafo desde un resultado fuera de las filas cargadas. Las pruebas de Rust comprueban con Git real el intercambio entre dos clones, el envío de una sola etiqueta, el rechazo al intentar sustituir esa etiqueta, el rechazo por avance del remoto, la preservación del índice y los archivos y la comparación en ambos sentidos.
 
 La comprobación del paquete de H1 en macOS arm64 con Git 2.47.1 pasó por Cmd + O, selección de una subcarpeta, confirmación de la raíz, revisión de preparados y pendientes con teclado, modo lado a lado, selección del segundo padre de un merge y cambio a un repositorio vacío. Se probaron los temas claro y oscuro. La ventana estrecha se comprobó después en H2. Quedan pendientes el recorrido asistido completo y las plataformas adicionales.
 
@@ -33,6 +33,19 @@ El 22 de diciembre de 2026 se generó `GitKraft.app` 0.1.0 desde la revisión `8
 - Se revisaron los temas claro y oscuro, Tab y Mayús + Tab, el foco al salir de Configuración y el foco al volver del detalle al grafo con la ventana de 400 px de ancho.
 
 La prueba fue local. El ejecutable tenía una firma ad hoc del enlazador y `codesign --verify --strict` no validó el paquete completo porque sus recursos no estaban sellados. La firma de distribución y la notarización quedan pendientes.
+
+### Paquete de escritorio de H3
+
+El 22 de diciembre de 2026 se generó GitKraft 0.1.0 en macOS 27.2.1 arm64 con Git 2.47.1. Se usó un identificador separado para conservar intactas las preferencias habituales. La prueba utilizó dos clones temporales y un remoto bare local.
+
+- Desde el paquete, se clonó en una carpeta vacía tras revisar origen efectivo y destino, se publicó una rama tras revisar su commit saliente y se creó y publicó una etiqueta elegida. El segundo clon obtuvo el commit y la etiqueta e integró el commit por avance directo.
+- Tras crear dos puntas distintas, el paquete mostró el rechazo al publicar. Obtener de nuevo mostró un commit por cada lado y deshabilitó la integración. La comparación listó los archivos de cada punta, mostró el diff e invirtió sus cambios al intercambiar base y destino. Git confirmó que las puntas no cambiaron tras el rechazo y que se conservaron las versiones preparada y pendiente de un archivo.
+- Se revisaron los temas claro y oscuro, Tab en el diálogo de publicación y Cmd + F en el historial. «Ver en el grafo» enfocó el commit seleccionado. En la variante de 400 × 620 px se comprobó el acceso a Historial y Comparar revisiones, el foco del buscador y la lista de commits divergentes sin salir del diálogo.
+- Queda pendiente probar la autenticación satisfactoria y el acceso rechazado con remotos de prueba HTTPS y SSH. Se requiere un destino autorizado con un gestor de credenciales de Git y un agente SSH configurados para la aplicación nativa.
+
+### Selector rápido de ramas
+
+Las pruebas de Vue comprueban la carga al desplegar, el filtro sin coincidencias, el rechazo de Git, el refresco después del cambio y la confirmación con cambios locales. En el paquete de macOS arm64, una ventana de 400 px mostró los últimos commits de tres ramas sintéticas. Se verificaron los temas claro y oscuro, el cambio de rama con flechas e Intro y el retorno del foco con Esc. La carga de metadatos se limita al selector abierto.
 
 ## Repositorios de prueba
 

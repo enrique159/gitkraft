@@ -19,12 +19,11 @@ import {
   type Diff,
   type DiffRequest,
   type Page,
-  type Side,
+  type LocalSide,
   type Status,
 } from "../../shared/ipc/repository";
 import type { FileEntry } from "../changes/FileList.vue";
 
-type LocalSide = Exclude<Side, "commit">;
 interface LocalGroup {
   side: LocalSide;
   label: string;
@@ -59,6 +58,7 @@ export function useInspection(repoId: string, isOpening: () => boolean) {
   const createError = ref("");
   const history = shallowRef<Page>();
   const historyBusy = ref(false);
+  const historyAnchor = ref<string>();
   const historyError = ref("");
   const localSelection = ref<{ side: LocalSide; path: string }>();
   const commitSelection = ref<string | null>(null);
@@ -171,7 +171,10 @@ export function useInspection(repoId: string, isOpening: () => boolean) {
     }
   }
 
-  async function readHistory(more = false) {
+  async function readHistory(
+    more = false,
+    anchor: string | null | undefined = historyAnchor.value,
+  ) {
     const previous = history.value;
     if (historyBusy.value || (more && !previous?.cursor)) return;
     historyBusy.value = true;
@@ -181,11 +184,14 @@ export function useInspection(repoId: string, isOpening: () => boolean) {
         repoId,
         more ? (previous?.cursor ?? null) : null,
         previous?.version ?? null,
+        anchor ?? undefined,
       );
       if (!active) return;
+      historyAnchor.value = anchor ?? undefined;
       if (more && previous?.version === next.version)
         history.value = { ...next, rows: [...previous.rows, ...next.rows] };
       else if (previous?.version !== next.version) history.value = next;
+      return true;
     } catch (error) {
       if (active) historyError.value = repositoryError(error);
     } finally {
@@ -437,6 +443,7 @@ export function useInspection(repoId: string, isOpening: () => boolean) {
     diffError,
     refresh,
     readHistory,
+    historyAnchor,
     readCommit,
     selectLocal: (side: LocalSide, id: number) => {
       const file = groups.value

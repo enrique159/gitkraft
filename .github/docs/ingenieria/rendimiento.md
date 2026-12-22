@@ -73,3 +73,10 @@ Se usó un paquete de escritorio de producción con instrumentación temporal en
 Cada pasada recorrió tres tramos de cuatro segundos a unos 2 000 px CSS por segundo. Se midió el intervalo entre callbacks de `requestAnimationFrame`. La cadencia media fue de 60 fotogramas por segundo durante el desplazamiento en ambas pasadas. Se registraron 1 440 intervalos en total y ocho superaron los 20 ms. La vista mantuvo montadas hasta 28 filas y cubrió toda el área visible durante el recorrido.
 
 El índice, `HEAD`, las referencias, el estado y las 5 576 rutas comprobadas coincidieron antes y después de la prueba. Queda por repetir la medición con las muestras sintéticas definidas en esta guía, medir las latencias de extremo a extremo de apertura, primera página y diff, y registrar CPU, memoria y liberación de recursos en los escenarios de reposo y reapertura.
+
+
+### Medidas iniciales de H3
+
+Una ejecución optimizada de las pruebas Rust en macOS 27.2.1 arm64 con Git 2.47.1 midió 27,0 ms para encontrar una coincidencia situada más allá de la primera página de un historial sintético de 107 commits. Comparar dos revisiones y obtener el diff de un archivo tardó 21,3 y 21,5 ms al probar cada dirección.
+
+La medición usa `Instant` en la prueba `searches_beyond_graph_page_and_compares_in_both_directions`, fuera de la creación del repositorio. Incluye los subprocesos Git y no incluye transporte IPC ni renderizado. Es una muestra funcional. Quedan pendientes las distribuciones de latencias con los historiales habituales y grandes descritos en esta guía.

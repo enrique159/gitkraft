@@ -12,6 +12,7 @@ import { checkGit, type GitStatus } from "./shared/ipc/desktop";
 import AppIcon from "./shared/ui/AppIcon.vue";
 import {
   closeRepository,
+  cloneRepository,
   clearRecentRepositories,
   getAppSettings,
   initializeRepository,
@@ -32,6 +33,14 @@ const theme = ref<keyof typeof themes>("system");
 const help = ref<HTMLDialogElement>();
 const helpButton = ref<HTMLButtonElement>();
 const initializeDialog = ref<HTMLDialogElement>();
+const cloneDialog = ref<HTMLDialogElement>();
+const cloneSource = ref("");
+const cloneProgress = ref("");
+const activeTransfers = ref(new Map<string, string>());
+function transfer(id: string, message: string) {
+  if (message) activeTransfers.value.set(id, message);
+  else activeTransfers.value.delete(id);
+}
 const settingsDialog = ref<HTMLDialogElement>();
 const settingsButton = ref<HTMLButtonElement>();
 const branchName = ref("main");
@@ -121,6 +130,33 @@ async function initialize() {
       "No se pudo inicializar el repositorio.",
     );
   } finally {
+    opening.value = false;
+  }
+}
+async function clone(local = false) {
+  if (opening.value || (!local && !cloneSource.value.trim())) return;
+  opening.value = true;
+  error.value = "";
+  cloneDialog.value?.close();
+  try {
+    const selected = await cloneRepository(
+      local ? null : cloneSource.value.trim(),
+      (stage) => {
+        cloneProgress.value =
+          stage === "transferring" ? "Clonando repositorio…" : "Abriendo clon…";
+      },
+    );
+    if (selected) {
+      repository.value = selected;
+      cloneSource.value = "";
+      await refreshRecents();
+      await nextTick();
+      app.value?.querySelector<HTMLElement>(".repo-nav button")?.focus();
+    }
+  } catch (reason) {
+    error.value = repositoryError(reason, "No se pudo clonar el repositorio.");
+  } finally {
+    cloneProgress.value = "";
     opening.value = false;
   }
 }
@@ -286,9 +322,11 @@ onMounted(refreshRecents);
       :repository="repository"
       :opening="opening"
       :error="error"
+      :desktop="git.state !== 'preview'"
       :identity-configured="!!recents.identity.name && !!recents.identity.email"
       @open="open"
       @close="close"
+      :report-progress="transfer"
     />
     <WelcomeView
       v-else
@@ -300,11 +338,15 @@ onMounted(refreshRecents);
       :recent-busy="recentBusy"
       @open="open"
       @initialize="initializeDialog?.showModal()"
+      @clone="cloneDialog?.showModal()"
       @open-recent="openRecent"
       @remove-recent="removeRecent"
       @clear-recents="clearRecents"
     />
     <footer>
+      <span v-if="cloneProgress || activeTransfers.size" role="status">
+        {{ cloneProgress || [...activeTransfers.values()].join(" · ") }}
+      </span>
       <span class="status" role="status" :data-state="git.state">{{
         status
       }}</span>
@@ -342,6 +384,26 @@ onMounted(refreshRecents);
           La vista web usa una carpeta de ejemplo. Ejecuta GitKraft en el
           escritorio para usar el selector del sistema.
         </p>
+      </form>
+    </dialog>
+    <dialog ref="cloneDialog" aria-labelledby="clone-title">
+      <div class="collaboration-heading">
+        <h2 id="clone-title">Clonar repositorio</h2>
+        <button class="control" @click="cloneDialog?.close()">Cerrar</button>
+      </div>
+      <form class="collaboration-grid" @submit.prevent="clone()">
+        <label class="collaboration-field"
+          >URL HTTPS o SSH
+          <input v-model="cloneSource" spellcheck="false" autocomplete="off" />
+        </label>
+        <div class="collaboration-actions">
+          <button class="primary" :disabled="!cloneSource.trim()">
+            Elegir carpeta de destino
+          </button>
+          <button class="control" type="button" @click="clone(true)">
+            Elegir remoto local
+          </button>
+        </div>
       </form>
     </dialog>
     <dialog ref="initializeDialog" aria-labelledby="initialize-title">

@@ -44,6 +44,12 @@ Durante merge, rebase, cherry-pick o revert, consultar la operación en curso y 
 
 Para operaciones destructivas, aplicar la [política de confirmación](seguridad.md). Diferenciar archivos sin seguimiento de cambios rastreados. El descarte de un archivo rastreado nunca debe limpiar directorios completos. En un reset indicar por separado el efecto sobre referencia, índice y archivos. En una reescritura remota, si llega a admitirse, exigir la referencia y el valor remoto esperado revisado por el usuario. Ver [git push](https://git-scm.com/docs/git-push).
 
+## Colaboración de H3
+
+Las mutaciones de GitKraft en repositorios con metadatos comunes comparten una cola de escritura. El inventario versionado vincula la confirmación a HEAD, referencias, seguimiento y URLs efectivas. El envío normal fija un único identificador de origen y la referencia de destino. La obtención actualiza las referencias de seguimiento del remoto elegido. El avance directo usa el identificador revisado de la rama de seguimiento y deja que Git proteja el índice y los archivos.
+
+Las operaciones remotas usan un perfil de proceso con límite de cinco minutos, salida acotada y avisos de transferencia y actualización en la interfaz. El perfil admite HTTPS, SSH y rutas absolutas seleccionadas, deshabilita las peticiones interactivas y mantiene la validación de la identidad del servidor. La fecha de la última obtención se conserva durante la sesión.
+
 ## Finalización y cancelación
 
 Separar lecturas cancelables de escrituras con efectos parciales. Consumir salida y errores sin bloquear el subproceso, imponer límites y recoger su estado al terminar. Cerrar el panel de progreso no equivale a cancelar. Tras un fallo, interrupción o cancelación, comprobar de nuevo referencias, índice y operación activa antes de ofrecer continuar. No ejecutar una restauración automática para simular atomicidad.

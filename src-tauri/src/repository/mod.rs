@@ -1,3 +1,4 @@
+mod collaboration;
 mod diff;
 mod history;
 mod identity;
@@ -12,11 +13,12 @@ use process::{Git, Output};
 use scope::Scope;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc,
+        Arc, Weak,
     },
 };
 use tauri::{State, Window};
@@ -43,6 +45,13 @@ pub enum Error {
     InvalidIdentity,
     NothingToCommit,
     Conflict,
+    AuthRequired,
+    RemoteFailed,
+    PushRejected,
+    Diverged,
+    BranchBlocked,
+    InvalidRemote,
+    CloneDestinationNotEmpty,
 }
 
 #[derive(Serialize)]
@@ -67,7 +76,11 @@ pub struct Session {
     git: Git,
     serial: AtomicU64,
     status: Mutex<Option<StatusSnapshot>>,
-    pub write: Mutex<()>,
+    pub write: Arc<Mutex<()>>,
+    collaboration: Mutex<Option<collaboration::Snapshot>>,
+    last_fetch: Mutex<collaboration::FetchTimes>,
+    search: Mutex<Option<history::Search>>,
+    comparison: Mutex<Option<history::CommitSnapshot>>,
     history: Mutex<Option<history::Query>>,
     commit: Mutex<Option<history::CommitSnapshot>>,
 }
@@ -84,7 +97,11 @@ impl Session {
             git: Git::new(slots),
             serial: AtomicU64::new(1),
             status: Mutex::new(None),
-            write: Mutex::new(()),
+            write: Arc::new(Mutex::new(())),
+            collaboration: Mutex::new(None),
+            last_fetch: Mutex::default(),
+            search: Mutex::new(None),
+            comparison: Mutex::new(None),
             history: Mutex::new(None),
             commit: Mutex::new(None),
         };
@@ -144,17 +161,23 @@ impl Session {
 
 pub struct Repositories {
     opening: Mutex<()>,
+    writes: Mutex<BTreeMap<PathBuf, Weak<Mutex<()>>>>,
     active: Mutex<Option<Arc<Session>>>,
     serial: AtomicU64,
     slots: Arc<Semaphore>,
 }
 
+pub use collaboration::{
+    clone_repository, collaboration_state, preview_exchange, update_collaboration,
+};
+pub use history::{compare_revisions, search_history};
 pub use preferences::Preferences;
 
 impl Default for Repositories {
     fn default() -> Self {
         Self {
             opening: Mutex::new(()),
+            writes: Mutex::default(),
             active: Mutex::new(None),
             serial: AtomicU64::new(1),
             slots: Arc::new(Semaphore::new(2)),
@@ -169,6 +192,17 @@ fn authorize(window: &Window) -> Result<(), Error> {
 }
 
 impl Repositories {
+    async fn write_for(&self, common_dir: &Path) -> Arc<Mutex<()>> {
+        let mut writes = self.writes.lock().await;
+        writes.retain(|_, value| value.strong_count() != 0);
+        if let Some(lock) = writes.get(common_dir).and_then(Weak::upgrade) {
+            return lock;
+        }
+        let lock = Arc::new(Mutex::new(()));
+        writes.insert(common_dir.to_owned(), Arc::downgrade(&lock));
+        lock
+    }
+
     async fn session(&self, window: &Window, id: &str) -> Result<Arc<Session>, Error> {
         authorize(window)?;
         self.active
@@ -232,7 +266,8 @@ pub async fn open_repository(
         return Ok(None);
     }
     let id = repos.serial.fetch_add(1, Ordering::Relaxed).to_string();
-    let session = Session::open(id.clone(), scope, repos.slots.clone()).await?;
+    let mut session = Session::open(id.clone(), scope, repos.slots.clone()).await?;
+    session.write = repos.write_for(&session.scope.common_dir).await;
     let root = &session.scope.root;
     let name = visible(Path::new(root.file_name().unwrap_or(root.as_os_str())));
     let root = visible(root);
@@ -340,7 +375,8 @@ pub async fn open_recent_repository(
         return Ok(None);
     }
     let id = repos.serial.fetch_add(1, Ordering::Relaxed).to_string();
-    let session = Session::open(id.clone(), scope, repos.slots.clone()).await?;
+    let mut session = Session::open(id.clone(), scope, repos.slots.clone()).await?;
+    session.write = repos.write_for(&session.scope.common_dir).await;
     let name = visible(Path::new(
         session
             .scope
@@ -415,7 +451,8 @@ pub async fn initialize_repository(
     initialize_git(&validator, &selected, &branch_name).await?;
     let scope = Scope::inspect(selected)?;
     let id = repos.serial.fetch_add(1, Ordering::Relaxed).to_string();
-    let session = Session::open(id.clone(), scope, repos.slots.clone()).await?;
+    let mut session = Session::open(id.clone(), scope, repos.slots.clone()).await?;
+    session.write = repos.write_for(&session.scope.common_dir).await;
     let name = visible(Path::new(
         session
             .scope
@@ -500,13 +537,20 @@ pub async fn list_commits(
     repo_id: String,
     cursor: Option<String>,
     known_version: Option<String>,
+    anchor: Option<String>,
 ) -> Result<history::Page, Error> {
-    history::list(
-        &*repos.session(&window, &repo_id).await?,
-        cursor.as_deref(),
-        known_version.as_deref(),
-    )
-    .await
+    let session = repos.session(&window, &repo_id).await?;
+    if let Some(anchor) = anchor.as_deref() {
+        history::graph(
+            &session,
+            cursor.as_deref(),
+            known_version.as_deref(),
+            Some(anchor),
+        )
+        .await
+    } else {
+        history::list(&session, cursor.as_deref(), known_version.as_deref()).await
+    }
 }
 
 #[tauri::command]
