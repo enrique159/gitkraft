@@ -2,7 +2,7 @@
 
 [Guía principal](../../agents-instructions.md) · [Elección del motor](../decisiones/0001-motor-git.md) · [Seguridad](seguridad.md)
 
-Las siguientes pautas describen el adaptador propuesto para el ejecutable de Git. Las reglas de conservación de datos se aplican con cualquier motor.
+El [adaptador de H1](../../../src-tauri/src/repository/mod.rs) implementa las consultas locales con el ejecutable de Git. Las reglas de conservación de datos se aplican con cualquier motor.
 
 ## Descubrimiento y consultas
 
@@ -17,6 +17,8 @@ Tras la comprobación de confianza, localizar la raíz, el directorio Git y el d
 | Historial | Recorrido topológico por lotes con identificadores y padres completos, desde referencias resueltas |
 
 Estos ejemplos muestran la semántica de cada consulta. El adaptador debe añadir las restricciones de ejecución, límites y selección de rutas de cada caso. Ver las referencias de [estado](https://git-scm.com/docs/git-status), [diff](https://git-scm.com/docs/git-diff), [referencias](https://git-scm.com/docs/git-for-each-ref) e [historial](https://git-scm.com/docs/git-log).
+
+La inspección preliminar localiza los punteros a los metadatos para presentar el alcance. Git verifica las ubicaciones después de la confirmación. Las consultas posteriores fijan el directorio de trabajo y vuelven a verificar los punteros. El estado inspecciona el commit del submódulo sin recorrer sus cambios internos. Las páginas fijan los puntos de partida a objetos resueltos y validan el cursor contra las referencias actuales. Git vuelve a recorrer los commits previos al usar el desplazamiento de una página nueva.
 
 ## Interpretación del estado
 

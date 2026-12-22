@@ -2,7 +2,7 @@
 
 GitKraft es un cliente gráfico de Git para escritorio. Su objetivo es que una persona pueda entender qué cambió, decidir qué incluir en un commit y colaborar con otras personas sin perder trabajo ni mantener procesos costosos en segundo plano.
 
-**Estado del proyecto** — H0 implementado y validado en macOS arm64. Hay pantalla de bienvenida, selección nativa de carpeta y diagnóstico de Git. La inspección del repositorio empieza en H1. Consulta el [entorno](docs/ingenieria/entorno.md) para instalar, probar y empaquetar.
+**Estado del proyecto** — H0 y H1 completados en macOS arm64. H1 incorpora la inspección de repositorios locales, con historial gráfico, cambios y diferencias. Consulta el [plan de hitos](docs/producto/hitos.md) y el [entorno](docs/ingenieria/entorno.md) para probar y empaquetar.
 
 ## Qué está decidido
 

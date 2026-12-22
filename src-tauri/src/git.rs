@@ -50,11 +50,12 @@ fn candidates() -> Vec<PathBuf> {
         .collect()
 }
 
+pub fn executable() -> Option<PathBuf> {
+    candidates().into_iter().find(|path| path.is_file())
+}
+
 pub async fn check() -> Result<GitInfo, GitError> {
-    let path = candidates()
-        .into_iter()
-        .find(|path| path.is_file())
-        .ok_or(GitError::Unavailable)?;
+    let path = executable().ok_or(GitError::Unavailable)?;
     timeout(Duration::from_secs(5), probe(&path))
         .await
         .map_err(|_| GitError::Timeout)?

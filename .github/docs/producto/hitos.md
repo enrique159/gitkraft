@@ -2,7 +2,7 @@
 
 [Guía principal](../../agents-instructions.md) · [Alcance](alcance.md) · [Pruebas](../ingenieria/pruebas.md)
 
-Secuencia propuesta, sin fechas comprometidas. H0 está completado en macOS arm64. H1 a H5 están pendientes. Cada uno añade un recorrido completo desde la interfaz hasta Git. Las mejoras de seguridad, accesibilidad y consumo forman parte de cada entrega.
+Secuencia propuesta, sin fechas comprometidas. H0 y H1 están completados en macOS arm64. H2 a H5 están pendientes. Cada uno añade un recorrido completo desde la interfaz hasta Git. Las mejoras de seguridad, accesibilidad y consumo forman parte de cada entrega.
 
 ## H0 · Base ejecutable
 
@@ -15,9 +15,16 @@ Secuencia propuesta, sin fechas comprometidas. H0 está completado en macOS arm6
 
 ## H1 · Inspección local, primer producto utilizable
 
-- Abrir un repositorio de confianza, mostrar rama y estado, distinguir ambas partes de un archivo parcialmente preparado y consultar su diff.
-- Navegar por el grafo paginado, seleccionar un commit y leer su resumen y archivos bajo demanda. Detectar cambios externos con actualización manual como respaldo.
-- **Salida.** Recorrer un repositorio vacío, otro con un merge y otro con cambios parciales. Al cambiar de carpeta durante una lectura no aparece información de la anterior. No cambian el contenido del índice, las referencias ni los archivos de trabajo. Registrar tiempos y memoria.
+**Cerrado el 22 de diciembre de 2026 por decisión del promotor.** La entrega permite abrir y cambiar de repositorio, consultar cambios locales y diffs, y recorrer el historial paginado con detalles de commits. Se verificaron el repositorio vacío, un merge, los cambios preparados y pendientes de un mismo archivo, y un cambio de contexto con una lectura anterior pendiente. La inspección conservó el índice, las referencias y los archivos revisados. El perfil de desplazamiento a 60 Hz cumplió la meta medida con p95 de 18 ms. Consulta la evidencia de [pruebas](../ingenieria/pruebas.md) y [rendimiento](../ingenieria/rendimiento.md).
+
+- [x] Abrir un repositorio de confianza, confirmar la raíz y los metadatos, identificar la rama y distinguir una sesión sin commits o con HEAD separado.
+- [x] Consultar cambios locales y conflictos, separar las versiones preparada y pendiente de un archivo y previsualizar archivos sin seguimiento.
+- [x] Navegar el grafo paginado y cargar bajo demanda los detalles, padres y archivos de un commit.
+- [x] Revalidar los datos al recuperar el foco y ofrecer actualización manual.
+- [x] Recorrer el paquete de macOS arm64 con cambios parciales, un merge y un repositorio vacío. Registrar [la comprobación y las primeras medidas](../ingenieria/pruebas.md).
+- [x] Verificar en Vue que una respuesta tardía del repositorio anterior se descarta. Verificar en Git real que la inspección conserva el índice, las referencias y los archivos revisados. Consultar las [pruebas](../ingenieria/pruebas.md).
+- [x] Medir el desplazamiento con un historial real cargado en macOS arm64. El [resultado a 60 Hz](../ingenieria/rendimiento.md#desplazamiento-de-h1-a-60-hz) cumple la meta de 20 ms con un p95 de 18 ms.
+- **Seguimiento posterior al cierre.** La revisión asistida con VoiceOver y la evaluación completa con repositorios sintéticos habituales y grandes no se realizaron para esta entrega. Se pueden incorporar al trabajo general de accesibilidad y rendimiento, sin reabrir H1.
 
 ## H2 · Primer ciclo de edición local
 

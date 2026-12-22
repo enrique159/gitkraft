@@ -2,7 +2,7 @@
 
 [Guía principal](../../agents-instructions.md) · [Arquitectura](../arquitectura/estructura.md) · [Pruebas](pruebas.md)
 
-El objetivo es mantener una interfaz fluida con el menor consumo sostenido posible. **Los siguientes valores son metas iniciales propuestas, pendientes de medición.** Revisarlos tras H0 y H1 por plataforma, conservando la línea base y el motivo de cada ajuste.
+El objetivo es mantener una interfaz fluida con el menor consumo sostenido posible. **Los siguientes valores son metas iniciales propuestas.** El registro recoge las mediciones disponibles por escenario y plataforma.
 
 ## Metas iniciales
 
@@ -42,6 +42,7 @@ Usar una fila por escenario y revisión. Informar por separado si se excede una 
 | --- | --- | --- | --- | --- | --- |
 | H0 · 0.1.0 en macOS arm64 | Reposo de bienvenida, 60 s | MiB RSS | 43,98 / 68,23 | Primera referencia | Suma de cuatro procesos |
 | H0 · 0.1.0 en macOS arm64 | Reposo de bienvenida, 60 s | % de un núcleo | 0,42 de media | Primera referencia | 0,25 s de CPU acumulada |
+| H1 · 0.1.0 en macOS arm64 | Desplazamiento a 60 Hz con 3 240 commits cargados | ms entre fotogramas | 17 / 18 en ambas pasadas | Primera referencia a 60 Hz | **Cumple la meta de p95 ≤ 20 ms en esta muestra** |
 
 ### Contexto de H0
 
@@ -49,6 +50,26 @@ Medición local del 22 de diciembre de 2026 en Apple M2 con 8 GiB, macOS 27.2.1,
 
 Después de al menos 30 s de estabilización se registraron 61 muestras con `ps`, una por segundo durante un minuto. Se sumó RSS del binario y los procesos WebContent, GPU y Networking iniciados con la ventana. El porcentaje de CPU es el incremento de tiempo acumulado de los cuatro procesos dividido entre el intervalo de pared y multiplicado por 100.
 
-La suma de RSS puede contar páginas compartidas varias veces y variar con la compresión de memoria. Es una observación de la bienvenida, independiente de las metas para repositorios abiertos. Falta medir las latencias y la actividad en segundo plano de H1.
+La suma de RSS puede contar páginas compartidas varias veces y variar con la compresión de memoria. Es una observación de la bienvenida, independiente de las metas para repositorios abiertos. La referencia de bienvenida se conserva para repetir la comparación con la misma metodología.
 
 El paquete local de macOS ocupó 6,80 MiB según Tauri. Los archivos de producción de Vite sumaron 79 423 bytes sin comprimir, incluidos 73 442 bytes de JavaScript.
+
+### Primera comprobación de H1
+
+Mediciones puntuales del 22 de diciembre de 2026 en macOS 27.2.1 arm64 con Git 2.47.1 y repositorios sintéticos. Los tiempos son del adaptador Rust en `cargo test -- --nocapture`. El cronómetro incluye procesos Git y análisis, sin selector, transporte IPC ni renderizado.
+
+| Escenario | Muestra | Resultado |
+| --- | --- | --- |
+| Abrir sesión y consultar estado | Repositorio vacío | 39,4 ms |
+| Abrir sesión y consultar estado | Un commit y un archivo parcialmente preparado | 30,8 ms |
+| Primera página de historial | 103 commits y un merge | 22,4 ms |
+| Diff preparado | Archivo de una línea | 9,8 ms |
+| Memoria del paquete | Repositorio vacío abierto, lectura puntual de cuatro procesos con `ps` | 79,9 MiB RSS sumada |
+
+### Desplazamiento de H1 a 60 Hz
+
+Se usó un paquete de escritorio de producción con instrumentación temporal en macOS arm64, con WebKit del sistema y Git 2.47.1. El equipo estaba conectado a la corriente, con el modo de bajo consumo desactivado. El historial de un repositorio local de solo lectura tenía 3 240 commits cargados en 33 páginas. La ventana estaba visible y enfocada. El área del grafo medía 388 × 460 px CSS a escala 1.
+
+Cada pasada recorrió tres tramos de cuatro segundos a unos 2 000 px CSS por segundo. Se midió el intervalo entre callbacks de `requestAnimationFrame`. La cadencia media fue de 60 fotogramas por segundo durante el desplazamiento en ambas pasadas. Se registraron 1 440 intervalos en total y ocho superaron los 20 ms. La vista mantuvo montadas hasta 28 filas y cubrió toda el área visible durante el recorrido.
+
+El índice, `HEAD`, las referencias, el estado y las 5 576 rutas comprobadas coincidieron antes y después de la prueba. Queda por repetir la medición con las muestras sintéticas definidas en esta guía, medir las latencias de extremo a extremo de apertura, primera página y diff, y registrar CPU, memoria y liberación de recursos en los escenarios de reposo y reapertura.

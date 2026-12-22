@@ -20,7 +20,7 @@ npm run desktop
 
 La CLI local de Tauri arranca Vite en `http://localhost:1420` y compila Rust. La primera ejecución puede tardar mientras Cargo obtiene y compila las dependencias. Evitar arrancar Vite por separado en el mismo puerto. Detener el proceso de desarrollo con Ctrl + C.
 
-Para trabajar únicamente en el navegador, ejecutar `npm run dev`. La vista web se identifica en la barra de estado, usa el nombre ficticio `proyecto-demo` y no tiene acceso al sistema de archivos ni a Git.
+Para trabajar únicamente en el navegador, ejecutar `npm run dev`. La vista web se identifica en la barra de estado, permite abrir el repositorio sintético `proyecto-demo` y no tiene acceso al sistema de archivos ni a Git.
 
 ## Validar y empaquetar
 

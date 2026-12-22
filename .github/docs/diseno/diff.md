@@ -21,6 +21,8 @@ Identificar los dos extremos encima del contenido. En un archivo parcialmente pr
 - Identificar renombres, cambios de modo, enlaces simbólicos y referencias de submódulos. Evitar seguir enlaces al previsualizar. Para binarios, mostrar tipo y tamaño si se conocen. Para archivos grandes, resumir y ofrecer ampliar por tramos.
 - Si se ocultan espacios o se usa otra transformación de lectura, indicar el filtro. Desactivar acciones por fragmento cuando el contenido visible no corresponda al parche aplicable.
 
+H1 ofrece los modos unificado y lado a lado para parches de texto, numeración de líneas y archivos sin seguimiento. Los cambios combinados de un conflicto se muestran en orden lineal. La primera lectura se acota a 1 MiB o 5 000 líneas y se puede ampliar hasta cuatro bloques. La expansión de contexto y el resaltado intralínea siguen pendientes.
+
 ## Preparación parcial
 
 1. Seleccionar el bloque en su comparación de origen y mostrar la consecuencia sobre el índice.

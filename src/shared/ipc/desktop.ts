@@ -28,10 +28,3 @@ export async function checkGit(): Promise<GitStatus> {
   }
   return { state: "error", code: "GIT_FAILED" };
 }
-
-export async function selectFolder(): Promise<string | null> {
-  if (!isTauri()) return "proyecto-demo";
-  const result = await invoke<unknown>("select_folder");
-  if (result === null || typeof result === "string") return result;
-  throw new Error("Invalid folder selection");
-}

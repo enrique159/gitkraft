@@ -2,6 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, nextTick } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import App from "./App.vue";
+import {
+  demoRepository,
+  demoStatus,
+  demoHistory,
+  demoDiff,
+} from "./shared/ipc/repository-demo";
 import fixtures from "./shared/ipc/fixtures.json";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: vi.fn() }));
@@ -79,32 +85,44 @@ describe("Welcome view", () => {
       "true",
     );
   });
-  it("selects from the keyboard, escapes the label and preserves it on cancel", async () => {
+  it("opens from the keyboard, escapes the name and preserves the session on cancel", async () => {
+    ipc.mockImplementation(async (command) => {
+      if (command === "open_repository")
+        return { ...demoRepository, name: "<b>demo</b>" };
+      if (command === "get_status") return demoStatus;
+      if (command === "list_commits") return demoHistory;
+      return fixtures.success;
+    });
     app = mountApp();
-    ipc.mockResolvedValueOnce("<b>demo</b>").mockResolvedValueOnce(null);
     window.dispatchEvent(
       new KeyboardEvent("keydown", { key: "o", ctrlKey: true, metaKey: true }),
     );
     await flushPromises();
-    expect(ipc).toHaveBeenLastCalledWith("select_folder");
+    expect(
+      ipc.mock.calls.some(([command]) => command === "open_repository"),
+    ).toBe(true);
     expect(get("h1").textContent?.trim()).toBe("<b>demo</b>");
-    expect(document.querySelector("h1 b") !== null).toBe(false);
-    get(".primary").click();
-    await nextTick();
+    expect(document.querySelector("h1 b")).toBeNull();
+    ipc.mockResolvedValueOnce(null);
+    get(".repo-actions .control").click();
     await flushPromises();
     expect(get("h1").textContent?.trim()).toBe("<b>demo</b>");
-    get(".clear").click();
-    await nextTick();
+    get('[aria-label="Cerrar repositorio"]').click();
+    await flushPromises();
     expect(document.activeElement).toBe(get(".primary"));
     expect(get("h1").textContent?.trim()).toContain("Bienvenido");
   });
-  it("reports selector failure without leaking native details", async () => {
+  it("reports an invalid repository without leaking native details", async () => {
     app = mountApp();
+    ipc.mockRejectedValueOnce("NOT_REPOSITORY");
+    get(".primary").click();
+    await flushPromises();
+    expect(get("[role=alert]").textContent).toContain(
+      "no pertenece a un repositorio Git",
+    );
     ipc.mockRejectedValueOnce("private path");
     get(".primary").click();
-    await nextTick();
     await flushPromises();
-    expect(get("[role=alert]").textContent).toContain("No se pudo seleccionar");
     expect(document.body.textContent).not.toContain("private path");
   });
   it("never calls IPC in the web preview", async () => {
@@ -116,5 +134,78 @@ describe("Welcome view", () => {
     expect(document.body.textContent).toContain("Selección simulada");
     expect(document.body.textContent).toContain("proyecto-demo");
     expect(ipc).not.toHaveBeenCalled();
+  });
+});
+
+describe("Repository inspection", () => {
+  it("shows both sides of a partially staged file while counting it once", async () => {
+    ipc.mockImplementation(async (command, args) => {
+      if (command === "open_repository") return demoRepository;
+      if (command === "get_status") return demoStatus;
+      if (command === "list_commits") return demoHistory;
+      if (command === "get_diff")
+        return demoDiff(
+          (args as { request: Parameters<typeof demoDiff>[0] }).request,
+        );
+      return fixtures.success;
+    });
+    app = mountApp();
+    get(".primary").click();
+    await flushPromises();
+    expect(get(".repo-nav .count").textContent?.trim()).toBe("2");
+    const staged = get('[aria-label="Preparados"]');
+    staged.focus();
+    staged.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    await flushPromises();
+    expect(get(".diff-comparison").textContent).toContain("HEAD");
+    expect(get(".diff-lines").textContent).toContain(
+      "return tareas.filter(activas);",
+    );
+    get(".linked-diff button").click();
+    await flushPromises();
+    expect(get(".diff-comparison").textContent).toContain(
+      "Directorio de trabajo",
+    );
+    expect(get(".diff-lines").textContent).toContain(".sort(porPrioridad)");
+  });
+
+  it("keeps the new repository when a previous read resolves later", async () => {
+    let resolveOld: (value: typeof demoStatus) => void = () => {};
+    let opened = false;
+    ipc.mockImplementation(async (command, args) => {
+      if (command === "open_repository") {
+        if (opened) return { id: "new", name: "Segundo", root: "/segundo" };
+        opened = true;
+        return demoRepository;
+      }
+      if (command === "get_status") {
+        if (args && "repoId" in args && args.repoId === "demo")
+          return new Promise((resolve) => {
+            resolveOld = resolve;
+          });
+        return { ...demoStatus, branch: "actual", files: [] };
+      }
+      if (command === "list_commits") throw "GIT_TIMEOUT";
+      return fixtures.success;
+    });
+    app = mountApp();
+    get(".primary").click();
+    await flushPromises();
+    get(".repo-actions .control").click();
+    await flushPromises();
+    resolveOld(demoStatus);
+    await flushPromises();
+    expect(get("h1").textContent?.trim()).toBe("Segundo");
+    expect(get(".repo-context").textContent).toContain("actual");
+    expect(get(".collection-body").textContent).toContain(
+      "Sin cambios locales",
+    );
+    get(".repo-nav button:last-child").click();
+    await nextTick();
+    expect(
+      get('[aria-labelledby="history-title"] [role="alert"]').textContent,
+    ).toContain("tardó demasiado");
   });
 });

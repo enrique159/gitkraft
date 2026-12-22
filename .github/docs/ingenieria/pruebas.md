@@ -13,7 +13,11 @@
 | Escritorio | Selector nativo, permisos reales, comunicación entre capas, atajos y ciclo de vida de procesos |
 | Distribución | Arranque e interacción desde el paquete instalado en cada sistema anunciado |
 
-Las pruebas montan Vue directamente con Vitest y jsdom. Esto evita depender de herramientas adicionales para simular la interfaz. Ejecutar `npm run check` para comprobar todo H0. Las [pruebas de la interfaz](../../../src/App.test.ts) simulan el transporte. Las [pruebas Rust](../../../src-tauri/src/git.rs) verifican la salida de Git y las muestras IPC. Confirmar la herramienta de pruebas de escritorio según su cobertura real de cada plataforma. Registrar pruebas manuales cuando un recorrido nativo no esté automatizado.
+Las pruebas montan Vue directamente con Vitest y jsdom. Esto evita depender de herramientas adicionales para simular la interfaz. Ejecutar `npm run check` para comprobar el proyecto. Las [pruebas de la interfaz](../../../src/App.test.ts) simulan el transporte. Las [pruebas Rust](../../../src-tauri/src/git.rs) verifican la salida de Git y las muestras IPC. Confirmar la herramienta de pruebas de escritorio según su cobertura real de cada plataforma. Registrar pruebas manuales cuando un recorrido nativo no esté automatizado.
+
+Las [pruebas de inspección](../../../src-tauri/src/repository/tests.rs) construyen repositorios temporales para el estado inicial, los dos lados del índice, rutas literales, binarios sin seguimiento, worktrees, un conflicto real y el corte de página en un merge. Las pruebas de Vue cubren la selección por teclado, la respuesta tardía tras cambiar de repositorio y un error aislado del historial. El [grafo](../../../src/features/history/graph.test.ts) compara el cálculo por páginas con el recorrido completo.
+
+La comprobación del paquete de macOS arm64 con Git 2.47.1 pasó por Cmd + O, selección de una subcarpeta, confirmación de la raíz, revisión de preparados y pendientes con teclado, modo lado a lado, selección del segundo padre de un merge y cambio a un repositorio vacío. Se probaron los temas claro y oscuro. Quedan pendientes el recorrido asistido completo, la ventana estrecha y las plataformas adicionales.
 
 ## Repositorios de prueba
 

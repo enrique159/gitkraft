@@ -2,18 +2,21 @@
 
 [Guía principal](../../agents-instructions.md) · [Arquitectura](estructura.md) · [Seguridad](seguridad.md)
 
-El IPC es la comunicación entre procesos de Tauri. Solo los dos comandos de H0 están implementados. Las operaciones de H1 y H2 son propuestas.
+En H1, la [capacidad main](../../../src-tauri/capabilities/main.json) autoriza únicamente diagnóstico y consultas de una sesión local. El [cliente TypeScript](../../../src/shared/ipc/repository.ts) valida los resultados. Rust recibe la ruta del selector nativo y solicita confirmación en un diálogo nativo. La WebView recibe etiquetas para presentación y el identificador de sesión.
 
-## Contrato vigente en H0
+## Contrato vigente
 
-La [capacidad main](../../../src-tauri/capabilities/main.json) autoriza dos comandos locales sin argumentos de usuario. El [cliente TypeScript](../../../src/shared/ipc/desktop.ts) valida las respuestas del [backend Rust](../../../src-tauri/src/main.rs).
-
-| Comando | Éxito | Fallo |
+| Comando | Entrada | Éxito |
 | --- | --- | --- |
-| `check_git` | Objeto con `version` de tipo cadena | Código `GIT_UNAVAILABLE`, `GIT_TIMEOUT` o `GIT_FAILED` |
-| `select_folder` | Nombre visible de la carpeta o `null` si el diálogo no devuelve selección | Un error de transporte muestra un aviso genérico |
+| `check_git` | Sin argumentos | `version` de Git |
+| `open_repository` | Sin argumentos | `null` al cancelar o `id`, `name` y `root` para la sesión nueva |
+| `close_repository` | `repoId` | Libera la sesión si coincide con la activa |
+| `get_status` | `repoId` | `version`, `head`, `branch`, `operation` y `files` con estado por lado |
+| `list_commits` | `repoId`, `cursor`, `knownVersion` | `version`, `rows` y `cursor` opcional. Una actualización con la misma versión devuelve `rows` vacío y conserva el cursor |
+| `get_commit` | `repoId`, `id` y `parent` opcional | Detalle, padres, base elegida, `version` y archivos |
+| `get_diff` | `request` con `repoId`, `side`, `version`, `fileId`, `blocks` | `kind`, `text`, `truncated` y `canExpand` |
 
-El selector usa rfd directamente en Rust. La WebView no recibe permisos de lectura, escritura ni ejecución. La etiqueta devuelta nunca se reutilizará como autorización para abrir un repositorio. En H1 se necesitará una sesión nativa. En navegador, los dos comandos se sustituyen por una vista de demostración identificada como tal.
+`side` admite `index`, `worktree`, `untracked`, `conflict` y `commit`. `fileId` se resuelve dentro de la instantánea correspondiente. `blocks` admite de uno a cuatro y vuelve a leer el prefijo con un límite mayor. Las sesiones se limitan a la ventana principal. Un cambio de repositorio cancela los procesos asociados a la sesión anterior. Los fallos de lectura devuelven un código sin salida del subproceso. El modo web usa datos sintéticos en memoria.
 
 ## Transporte
 
@@ -21,19 +24,14 @@ El selector usa rfd directamente en Rust. La WebView no recibe permisos de lectu
 - Para progreso ordenado o resultados por bloques, usar [canales de Tauri](https://v2.tauri.app/develop/calling-frontend/). Limitar tamaño y frecuencia. Reservar eventos dirigidos a la ventana correspondiente para avisos breves de invalidación.
 - Eliminar suscripciones al desmontar vistas. La resolución de la petición es la referencia para el resultado final. Un evento de progreso no prueba que la operación terminó.
 
-## Operaciones candidatas
+## Escrituras candidatas para H2
 
 | Comando | Entrada principal | Resultado mínimo |
 | --- | --- | --- |
-| `open_repository` | Selección nativa autorizada asociada a la ventana | Sesión, nombre visible, tipo de repositorio |
-| `get_status` | Sesión | Versión, HEAD, operación activa, rutas y estado por lado |
-| `list_commits` | Sesión, consulta, cursor y límite | Filas, padres, referencias y siguiente cursor opcional |
-| `get_commit` | Sesión e identificador de commit validado | Mensaje, autor, padres y resumen de cambios |
-| `get_diff` | Sesión, comparación, archivo y versión | Bloques limitados o descripción de binario, límite o incompatibilidad |
 | `stage_files` / `unstage_files` | Sesión, versión esperada e identificadores de archivos | Resultado e invalidaciones |
 | `create_commit` | Sesión, versión esperada del índice y HEAD, mensaje | Identificador resultante e invalidaciones |
 
-## Ejemplo de intercambio
+## Ejemplo de intercambio propuesto para H2
 
 Petición para preparar un archivo ya revisado. La clave `request` corresponde al parámetro del comando Rust.
 
@@ -82,4 +80,4 @@ Si el archivo en disco cambió, rechazar la petición antes de modificar el índ
 | `CANCELLED` | Indicar hasta dónde llegó la operación |
 | `GIT_FAILED` | Dar un diagnóstico depurado y una vía de inspección |
 
-El campo `effects` distingue `none`, `partial` y `unknown` en errores. Si hay efectos posibles, refrescar antes de sugerir acciones. Traducir por código en Vue. Evitar que la salida completa del proceso llegue al usuario o al registro de la aplicación. Probar ambos extremos con las mismas muestras JSON.
+Para las futuras escrituras, el campo `effects` distingue `none`, `partial` y `unknown` en errores. Si hay efectos posibles, refrescar antes de sugerir acciones. Traducir por código en Vue. Evitar que la salida completa del proceso llegue al usuario o al registro de la aplicación. Probar ambos extremos con las mismas muestras JSON.

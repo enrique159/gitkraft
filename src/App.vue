@@ -1,8 +1,22 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  shallowRef,
+} from "vue";
 import { version } from "../package.json";
 import { checkGit, type GitStatus } from "./shared/ipc/desktop";
 import AppIcon from "./shared/ui/AppIcon.vue";
+import {
+  closeRepository,
+  openRepository,
+  repositoryError,
+  type Repository,
+} from "./shared/ipc/repository";
+import RepositoryView from "./features/repositories/RepositoryView.vue";
 import WelcomeView from "./features/repositories/WelcomeView.vue";
 
 const themes = { system: "Sistema", light: "Claro", dark: "Oscuro" } as const;
@@ -10,6 +24,61 @@ const theme = ref<keyof typeof themes>("system");
 const help = ref<HTMLDialogElement>();
 const helpButton = ref<HTMLButtonElement>();
 const git = ref<GitStatus>({ state: "checking" });
+const repository = shallowRef<Repository>();
+const opening = ref(false);
+const error = ref("");
+const mac = navigator.platform.startsWith("Mac");
+const app = ref<HTMLElement>();
+
+async function open() {
+  if (opening.value) return;
+  opening.value = true;
+  error.value = "";
+  try {
+    const selected = await openRepository();
+    if (selected) {
+      repository.value = selected;
+      await nextTick();
+      app.value?.querySelector<HTMLElement>(".repo-nav button")?.focus();
+    }
+  } catch (reason) {
+    error.value = repositoryError(
+      reason,
+      "No se pudo abrir el repositorio. Inténtalo de nuevo.",
+    );
+  } finally {
+    opening.value = false;
+  }
+}
+async function close() {
+  if (!repository.value || opening.value) return;
+  const id = repository.value.id;
+  repository.value = undefined;
+  error.value = "";
+  await nextTick();
+  app.value?.querySelector<HTMLElement>(".primary")?.focus();
+  try {
+    await closeRepository(id);
+  } catch (reason) {
+    error.value = repositoryError(reason);
+  }
+}
+function shortcut(event: KeyboardEvent) {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.shiftKey ||
+    event.altKey ||
+    event.key.toLowerCase() !== "o" ||
+    !(mac ? event.metaKey : event.ctrlKey) ||
+    help.value?.open
+  )
+    return;
+  event.preventDefault();
+  if (!event.repeat) void open();
+}
+onMounted(() => window.addEventListener("keydown", shortcut));
+onUnmounted(() => window.removeEventListener("keydown", shortcut));
 const messages = {
   GIT_UNAVAILABLE:
     "No se encontró Git. Comprueba la instalación y vuelve a intentarlo.",
@@ -38,7 +107,7 @@ onMounted(refresh);
 </script>
 
 <template>
-  <div class="app" :data-theme="theme">
+  <div ref="app" class="app" :data-theme="theme" :data-workspace="!!repository">
     <header>
       <div class="brand">
         <img src="./mark.svg" alt="" width="30" height="30" />GitKraft
@@ -65,7 +134,22 @@ onMounted(refresh);
         <AppIcon name="help" />
       </button>
     </header>
-    <WelcomeView />
+    <RepositoryView
+      v-if="repository"
+      :key="repository.id"
+      :repository="repository"
+      :opening="opening"
+      :error="error"
+      @open="open"
+      @close="close"
+    />
+    <WelcomeView
+      v-else
+      :opening="opening"
+      :error="error"
+      :mac="mac"
+      @open="open"
+    />
     <footer>
       <span class="status" role="status" :data-state="git.state">{{
         status
@@ -97,8 +181,8 @@ onMounted(refresh);
           circular de la barra inferior para repetir la comprobación.
         </p>
         <p>
-          Esta versión permite elegir una carpeta y ver su nombre. Todavía no
-          examina ni modifica el repositorio.
+          Abre un repositorio de confianza para consultar cambios locales e
+          historial. Usa Actualizar para volver a leer los datos.
         </p>
         <p v-if="git.state === 'preview'">
           La vista web usa una carpeta de ejemplo. Ejecuta GitKraft en el

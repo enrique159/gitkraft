@@ -118,7 +118,7 @@ header > .icon-button svg {
   width: 21px;
   height: 21px;
 }
-main {
+.welcome-main {
   position: relative;
   isolation: isolate;
   flex: 1;
@@ -131,7 +131,7 @@ main {
     transparent
   );
 }
-main::before {
+.welcome-main::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -312,4 +312,54 @@ dialog p {
     width: 23px;
     height: 23px;
   }
+}
+.app[data-workspace="true"] {
+  height: 100dvh;
+  overflow: hidden;
+  --selection: light-dark(#ede9fc, #2c2544);
+  --graph-teal: light-dark(#087a65, #67d4ba);
+  --graph-orange: light-dark(#a35014, #edac77);
+  --graph-blue: light-dark(#2362b5, #87b9ff);
+  --graph-pink: light-dark(#9c407b, #ed9dd4);
+  --added-ink: light-dark(#176342, #86d9ac);
+  --diff-added: light-dark(#e0f4e8, #193126);
+  --diff-removed: light-dark(#fce8e9, #3c242a);
+}
+.app[data-workspace="true"] > header {
+  height: 52px;
+  flex: none;
+}
+.app[data-workspace="true"] > footer {
+  min-height: 32px;
+  flex: none;
+}
+.control {
+  display: inline-flex;
+  gap: 5px;
+  padding: 4px 8px;
+  min-height: 27px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 12px;
+}
+.control:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.panel-message {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 13px;
+  max-width: none;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

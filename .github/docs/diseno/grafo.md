@@ -23,6 +23,8 @@ Ejemplo esquemático con dos padres. Al seleccionar el merge, el inspector permi
 4. Dibujar únicamente las filas visibles y un margen pequeño. Empezar con trazos SVG por segmento visible y filas HTML accesibles. Evaluar Canvas solo si el perfilado justifica el cambio.
 5. Mantener una separación visual entre la línea activa y las vecinas mediante grosor, contorno y marcador. Identificar las ramas por sus etiquetas, ya que un mismo carril puede reutilizarse para distintas líneas de desarrollo.
 
+H1 carga 100 filas por página y conserva los carriles de la página anterior. El inspector permite comparar con cualquiera de los padres del merge y saltar a los padres que ya están cargados. Las etiquetas de referencia y la marca de límite superficial se muestran junto al asunto.
+
 ## Interacción y casos límite
 
 - Seleccionar una fila abre detalles. Resaltar sus conexiones inmediatas. Permitir copiar el identificador, saltar a cada padre y volver sin perder el desplazamiento.
