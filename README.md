@@ -2,7 +2,7 @@
 
 Cliente gráfico de Git para escritorio con Tauri 2, Rust, Vue 3 y TypeScript.
 
-GitKraft permite abrir un repositorio local de confianza, revisar los cambios preparados y pendientes, y recorrer el grafo de commits. Selecciona un archivo para ver su diff o un commit para consultar sus padres y archivos.
+GitKraft permite abrir o inicializar un repositorio local, revisar sus cambios preparados y pendientes, y recorrer el grafo de commits. Puedes preparar o retirar archivos, configurar una identidad global para GitKraft y crear commits. La aplicación recuerda repositorios recientes por defecto; puedes cambiarlo en Configuración. Selecciona un archivo para ver su diff o un commit para consultar sus padres y archivos.
 
 ## Empezar
 
@@ -15,10 +15,10 @@ npm run desktop
 
 Usa Cmd + O en macOS o Ctrl + O en Windows y Linux para elegir una carpeta. Confirma la raíz y los metadatos del repositorio en el diálogo de confianza. Usa **Actualizar** para volver a consultar Git. La barra inferior indica qué versión de Git se ha detectado. El tema sigue al sistema hasta que elijas otro en la ventana.
 
-| Comando | Función |
-| --- | --- |
-| `npm run check` | Verificar formato, tipos, pruebas, rustfmt y Clippy |
-| `npm run dev` | Previsualizar Vue con un repositorio sintético |
-| `npm run bundle -- --bundles app` | Generar la aplicación local en macOS |
+| Comando                           | Función                                             |
+| --------------------------------- | --------------------------------------------------- |
+| `npm run check`                   | Verificar formato, tipos, pruebas, rustfmt y Clippy |
+| `npm run dev`                     | Previsualizar Vue con un repositorio sintético      |
+| `npm run bundle -- --bundles app` | Generar la aplicación local en macOS                |
 
 Consulta el [plan de entregas](.github/docs/producto/hitos.md), la [arquitectura](.github/docs/arquitectura/estructura.md) y la [guía para colaborar](AGENTS.md).

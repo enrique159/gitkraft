@@ -11,14 +11,22 @@ const props = defineProps<{
   repository: Repository;
   opening: boolean;
   error: string;
+  identityConfigured: boolean;
 }>();
-defineEmits<{ open: []; close: [] }>();
+const emit = defineEmits<{
+  open: [];
+  close: [];
+}>();
 const {
   view,
   status,
   statusBusy,
   statusError,
   statusAt,
+  mutationBusy,
+  mutationError,
+  createBusy,
+  createError,
   history,
   historyBusy,
   historyError,
@@ -41,6 +49,11 @@ const {
   selectLocal,
   expandDiff,
   retryDiff,
+  stageFile,
+  unstageFile,
+  changeGroup,
+  createCommit,
+  preview,
 } = useInspection(props.repository.id, () => props.opening);
 const inspector = ref<HTMLElement>();
 const historyList = ref<InstanceType<typeof HistoryList>>();
@@ -62,7 +75,7 @@ const comparison = computed<[string, string]>(() => {
       commit.value.id.slice(0, 7),
     ];
   if (localSelection.value?.side === "index" && !status.value?.head)
-    return ["Árbol vacío", "Índice"];
+    return ["Árbol vacío", "Index"];
   return localSelection.value ? endpoints[localSelection.value.side] : ["", ""];
 });
 const headline = computed(() =>
@@ -76,6 +89,39 @@ const canInspect = computed(() =>
 );
 const pathCopied = ref(false);
 const copyError = ref(false);
+const commitMessage = ref("");
+const commitNotice = ref("");
+const commitCollapsed = ref(false);
+function toggleCommitPanel() {
+  commitCollapsed.value = !commitCollapsed.value;
+}
+const mac = navigator.platform.startsWith("Mac");
+const replaceDialog = ref<HTMLDialogElement>();
+const replacement = ref<{
+  action: "stage" | "unstage";
+  fileId: number;
+  revision: string | null;
+  staged: string;
+  working: string;
+}>();
+const stagedCount = computed(
+  () =>
+    status.value?.files.filter((file) => file.index && !file.conflict).length ??
+    0,
+);
+const selectedAction = computed(() => {
+  if (view.value !== "changes" || !localSelection.value || !localFile.value)
+    return null;
+  if (localSelection.value.side === "index" && localFile.value.index)
+    return "unstage" as const;
+  if (
+    (localSelection.value.side === "worktree" ||
+      localSelection.value.side === "untracked") &&
+    (localFile.value.worktree || localFile.value.untracked)
+  )
+    return "stage" as const;
+  return null;
+});
 
 function showDetail() {
   pathCopied.value = false;
@@ -121,6 +167,72 @@ async function copy(value: string) {
     copyError.value = true;
   }
 }
+async function showReplacement(action: "stage" | "unstage", fileId: number) {
+  const [staged, working] = await Promise.all([
+    preview("index", fileId),
+    preview("worktree", fileId),
+  ]);
+  if (!staged || !working) return;
+  replacement.value = {
+    action,
+    fileId,
+    revision: working.revision,
+    staged: staged.text,
+    working: working.text,
+  };
+  replaceDialog.value?.showModal();
+}
+
+async function performSelectedAction() {
+  const action = selectedAction.value;
+  const file = localFile.value;
+  if (!action || !file || mutationBusy.value) return;
+  commitNotice.value = "";
+  if (action === "stage" && file.index && file.worktree) {
+    await showReplacement(action, file.id);
+    return;
+  }
+  if (action === "unstage" && file.worktree) {
+    await showReplacement(action, file.id);
+    return;
+  }
+  const revision = action === "stage" ? (diff.value?.revision ?? null) : null;
+  if (action === "stage") await stageFile(file.id, revision);
+  else await unstageFile(file.id, null);
+}
+
+async function confirmReplacement() {
+  const current = replacement.value;
+  if (!current || mutationBusy.value) return;
+  replaceDialog.value?.close();
+  if (current.action === "stage")
+    await stageFile(current.fileId, current.revision);
+  else await unstageFile(current.fileId, current.revision);
+}
+
+async function submitCommit() {
+  if (!commitMessage.value.trim() || createBusy.value || mutationBusy.value)
+    return;
+  commitNotice.value = "";
+  const id = await createCommit(commitMessage.value);
+  if (id) {
+    commitMessage.value = "";
+    commitNotice.value = `Commit creado · ${id.slice(0, 7)}`;
+  }
+}
+
+function commitShortcut(event: KeyboardEvent) {
+  if (
+    event.key !== "Enter" ||
+    !(event.metaKey || event.ctrlKey) ||
+    event.shiftKey ||
+    event.altKey ||
+    event.isComposing
+  )
+    return;
+  event.preventDefault();
+  void submitCommit();
+}
 </script>
 
 <template>
@@ -137,7 +249,9 @@ async function copy(value: string) {
             <bdi>{{ repository.name }}</bdi>
           </h1>
           <div class="repo-context">
-            <AppIcon name="branch" /><bdi>{{ branch || "Rama pendiente" }}</bdi>
+            <AppIcon name="branch" /><bdi>{{
+              branch || "Branch pendiente"
+            }}</bdi>
             <span v-if="status && !status.head">· Sin commits</span>
             <span v-if="status?.operation" class="operation"
               >{{ status.operation }} en curso</span
@@ -146,15 +260,25 @@ async function copy(value: string) {
         </div>
       </div>
       <div class="repo-actions">
-        <button class="control" :aria-disabled="opening" @click="$emit('open')">
-          <AppIcon name="folder" />Abrir repositorio
+        <button
+          class="control icon-control"
+          aria-label="Abrir repositorio"
+          data-tooltip="Abrir repositorio"
+          title="Abrir repositorio"
+          :aria-disabled="opening"
+          @click="$emit('open')"
+        >
+          <AppIcon name="folder" />
         </button>
         <button
-          class="control"
+          class="control icon-control"
+          aria-label="Actualizar repositorio"
+          data-tooltip="Actualizar repositorio"
+          title="Actualizar repositorio"
           :aria-disabled="statusBusy && historyBusy"
           @click="refresh"
         >
-          <AppIcon name="refresh" />Actualizar
+          <AppIcon name="refresh" />
         </button>
         <button
           class="icon-button"
@@ -205,9 +329,15 @@ async function copy(value: string) {
           }}</span>
         </div>
         <div class="collection-body">
+          <p v-if="mutationBusy" class="panel-message" role="status">
+            Actualizando el index…
+          </p>
           <p v-if="statusError" class="panel-message" role="alert">
             {{ statusError }}
             {{ status ? "Se muestra la última lectura." : "" }}
+          </p>
+          <p v-if="mutationError" class="panel-message" role="alert">
+            {{ mutationError }}
           </p>
           <div
             v-if="status && !status.files.length"
@@ -221,17 +351,54 @@ async function copy(value: string) {
           <div
             v-for="group in groups.filter(({ files }) => files.length)"
             :key="group.side"
-            class="file-group"
+            :class="[
+              'file-group',
+              { 'file-group-fill': group.files.length >= 7 },
+            ]"
           >
             <h3>
               {{ group.label }}
               <span class="count">{{ group.files.length }}</span>
+              <button
+                v-if="group.side !== 'conflict'"
+                class="control icon-control group-action"
+                :disabled="
+                  mutationBusy ||
+                  statusBusy ||
+                  !!statusError ||
+                  createBusy ||
+                  mutationBusy ||
+                  !group.files.some(
+                    (file) => !file.submodule && !(file.index && file.worktree),
+                  )
+                "
+                :aria-label="`${group.side === 'index' ? 'Unstage' : 'Stage'} archivos disponibles de ${group.label}`"
+                :data-tooltip="`${group.side === 'index' ? 'Unstage' : 'Stage'} archivos disponibles de ${group.label}`"
+                :title="`${group.side === 'index' ? 'Unstage' : 'Stage'} archivos disponibles de ${group.label}`"
+                @click="changeGroup(group.side)"
+              >
+                <AppIcon :name="group.side === 'index' ? 'unstage' : 'stage'" />
+              </button>
             </h3>
+            <p
+              v-if="
+                group.side !== 'conflict' &&
+                group.files.some(
+                  (file) => file.submodule || (file.index && file.worktree),
+                )
+              "
+              class="group-note"
+            >
+              Los submódulos y archivos con cambios staged y unstaged quedan
+              fuera de esta acción. Revisa los archivos con ambos cambios por
+              separado.
+            </p>
             <FileList
               :id="`files-${group.side}`"
               :label="group.label"
               :list-id="group.side"
               :files="group.files"
+              :fill="group.files.length >= 7"
               :selected="
                 localSelection?.side === group.side
                   ? (localFile?.id ?? null)
@@ -244,9 +411,92 @@ async function copy(value: string) {
             />
           </div>
         </div>
-        <div v-if="statusAt" class="panel-foot">
-          Actualizado a las {{ time.format(statusAt) }}
-        </div>
+        <section
+          class="commit-panel"
+          :class="{ 'commit-panel-collapsed': commitCollapsed }"
+          aria-label="Crear commit"
+        >
+          <div class="commit-header">
+            <h3>Crear commit</h3>
+            <span
+              v-show="!commitCollapsed"
+              v-if="statusAt"
+              class="commit-updated"
+              >Actualizado a las {{ time.format(statusAt) }}</span
+            >
+            <button
+              type="button"
+              class="control icon-control commit-toggle"
+              :aria-label="
+                commitCollapsed
+                  ? 'Expandir panel de commit'
+                  : 'Colapsar panel de commit'
+              "
+              :aria-expanded="!commitCollapsed"
+              aria-controls="commit-content"
+              :data-tooltip="
+                commitCollapsed
+                  ? 'Expandir panel de commit'
+                  : 'Colapsar panel de commit'
+              "
+              :title="
+                commitCollapsed
+                  ? 'Expandir panel de commit'
+                  : 'Colapsar panel de commit'
+              "
+              @click="toggleCommitPanel"
+            >
+              <AppIcon :name="commitCollapsed ? 'chevronUp' : 'chevronDown'" />
+            </button>
+          </div>
+          <form
+            v-show="!commitCollapsed"
+            id="commit-content"
+            class="commit-form"
+            @submit.prevent="submitCommit"
+          >
+            <label class="sr-only" for="commit-message"
+              >Mensaje del commit</label
+            >
+            <textarea
+              id="commit-message"
+              v-model="commitMessage"
+              rows="2"
+              placeholder="Mensaje del commit"
+              maxlength="65536"
+              aria-keyshortcuts="Meta+Enter Control+Enter"
+              @keydown="commitShortcut"
+            />
+            <div class="commit-submit-row">
+              <span>{{ stagedCount }} staged</span>
+              <button
+                class="primary commit-submit"
+                type="submit"
+                :title="
+                  !identityConfigured
+                    ? 'Configura la identidad para commits en Configuración'
+                    : undefined
+                "
+                :disabled="
+                  createBusy ||
+                  statusBusy ||
+                  !stagedCount ||
+                  !commitMessage.trim() ||
+                  !identityConfigured
+                "
+              >
+                {{ createBusy ? "Creando…" : "Crear commit" }}
+                <kbd aria-hidden="true">{{ mac ? "⌘ ↵" : "Ctrl ↵" }}</kbd>
+              </button>
+            </div>
+            <p v-if="createError" class="panel-message" role="alert">
+              {{ createError }}
+            </p>
+            <p v-if="commitNotice" class="panel-message" role="status">
+              {{ commitNotice }}
+            </p>
+          </form>
+        </section>
       </section>
       <section
         v-show="view === 'history'"
@@ -393,10 +643,43 @@ async function copy(value: string) {
                 >Antes <bdi>{{ selectedFile.originalPath }}</bdi></small
               >
             </div>
-            <button class="control" @click="copy(selectedFile.path)">
-              Copiar ruta
+            <button
+              class="control icon-control"
+              aria-label="Copiar ruta"
+              data-tooltip="Copiar ruta"
+              title="Copiar ruta"
+              @click="copy(selectedFile.path)"
+            >
+              <AppIcon name="copy" />
+            </button>
+            <button
+              v-if="selectedAction"
+              class="control icon-control file-action"
+              :aria-label="
+                selectedAction === 'stage' ? 'Stage archivo' : 'Unstage archivo'
+              "
+              :data-tooltip="
+                selectedAction === 'stage' ? 'Stage archivo' : 'Unstage archivo'
+              "
+              :title="
+                selectedAction === 'stage' ? 'Stage archivo' : 'Unstage archivo'
+              "
+              :disabled="
+                mutationBusy ||
+                statusBusy ||
+                (selectedAction === 'stage' &&
+                  (!diff || diffBusy || !diff.revision))
+              "
+              @click="performSelectedAction"
+            >
+              <AppIcon
+                :name="selectedAction === 'stage' ? 'stage' : 'unstage'"
+              />
             </button>
           </div>
+          <p v-if="mutationError" class="panel-message" role="alert">
+            {{ mutationError }}
+          </p>
           <div v-if="view === 'changes' && alternate" class="linked-diff">
             <button
               class="control"
@@ -404,8 +687,8 @@ async function copy(value: string) {
             >
               {{
                 alternate.side === "index"
-                  ? "Ver versión preparada"
-                  : "Ver versión pendiente"
+                  ? "Ver cambios staged"
+                  : "Ver cambios unstaged"
               }}
             </button>
           </div>
@@ -435,6 +718,40 @@ async function copy(value: string) {
         </p>
       </section>
     </div>
+    <dialog
+      ref="replaceDialog"
+      aria-labelledby="replace-title"
+      class="replace-dialog"
+    >
+      <h2 id="replace-title">¿Sustituir la versión staged?</h2>
+      <p>
+        La versión del index puede dejar de estar disponible después de esta
+        acción. Revisa el contenido staged y el cambio unstaged antes de
+        continuar.
+      </p>
+      <div class="replace-diffs">
+        <section>
+          <h3>Versión staged</h3>
+          <pre>{{ replacement?.staged }}</pre>
+        </section>
+        <section>
+          <h3>Cambio unstaged en disco</h3>
+          <pre>{{ replacement?.working }}</pre>
+        </section>
+      </div>
+      <div class="replace-actions">
+        <button class="control" @click="replaceDialog?.close()">
+          Cancelar
+        </button>
+        <button class="control" @click="confirmReplacement">
+          {{
+            replacement?.action === "stage"
+              ? "Stage cambio unstaged"
+              : "Unstage archivo"
+          }}
+        </button>
+      </div>
+    </dialog>
   </main>
 </template>
 
@@ -551,6 +868,8 @@ async function copy(value: string) {
 .collection-body {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
 }
 .inspector {
@@ -582,6 +901,25 @@ async function copy(value: string) {
 }
 .file-group {
   margin-bottom: 12px;
+}
+.file-group-fill {
+  display: flex;
+  flex: 1 1 294px;
+  flex-direction: column;
+  min-height: 0;
+}
+.file-group-fill > h3 {
+  flex: none;
+}
+.group-action {
+  margin-left: auto;
+  font-size: 11px;
+}
+.group-note {
+  margin: 0;
+  padding: 6px 12px;
+  color: var(--muted);
+  font-size: 11px;
 }
 .file-group h3,
 .commit-files-title {
@@ -620,6 +958,133 @@ async function copy(value: string) {
 }
 .open-error {
   background: var(--diff-removed);
+}
+.commit-panel {
+  flex: none;
+  width: 100%;
+  margin: 0;
+  padding: 16px;
+  border-top: 1px solid var(--line);
+  background: var(--canvas);
+}
+.commit-panel-collapsed {
+  padding-block: 8px;
+}
+.commit-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.commit-header h3 {
+  margin: 0;
+  font-size: 13px;
+}
+.commit-updated {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+.commit-toggle {
+  margin-left: auto;
+}
+.commit-toggle:hover::after,
+.commit-toggle:focus-visible::after {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+.commit-form textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--panel);
+  font: inherit;
+  font-size: 13px;
+}
+.commit-form textarea:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 1px;
+}
+.commit-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.commit-form textarea {
+  resize: vertical;
+  min-height: 72px;
+  max-height: 160px;
+  line-height: 1.45;
+}
+.commit-panel .panel-message {
+  padding: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+}
+.commit-submit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.commit-submit {
+  margin: 0;
+  height: 34px;
+  padding-inline: 10px;
+  gap: 4px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.commit-submit kbd {
+  margin-left: 5px;
+}
+.file-action {
+  color: var(--accent);
+}
+.replace-dialog {
+  width: min(760px, 92vw);
+  max-width: 760px;
+}
+.replace-dialog h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.replace-dialog > p {
+  margin: 8px 0 14px;
+  font-size: 13px;
+}
+.replace-diffs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.replace-diffs h3 {
+  margin: 0 0 5px;
+  font-size: 12px;
+}
+.replace-diffs pre {
+  max-height: 34vh;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--canvas);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font:
+    11px/1.45 ui-monospace,
+    monospace;
+}
+.replace-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
 }
 .selected-file {
   display: flex;
@@ -722,6 +1187,9 @@ time {
   }
   .back-button {
     display: flex;
+  }
+  .replace-diffs {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

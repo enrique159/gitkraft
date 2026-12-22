@@ -10,7 +10,7 @@ const BLOCK_BYTES: usize = 1024 * 1024;
 const BLOCK_LINES: usize = 5_000;
 const MAX_BLOCKS: usize = 4;
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     Index,
@@ -27,6 +27,7 @@ pub struct Diff {
     pub text: String,
     pub truncated: bool,
     pub can_expand: bool,
+    pub revision: Option<String>,
 }
 
 pub async fn read(
@@ -56,11 +57,11 @@ pub async fn read(
         }
         _ => {
             let snapshot = session.status.lock().await;
-            let (_, files) = snapshot
+            let files = &snapshot
                 .as_ref()
-                .filter(|(current, _)| current == version)
+                .filter(|current| current.version == version)
                 .ok_or(Error::StateChanged)?;
-            let file = files.get(file_id).ok_or(Error::InvalidRequest)?;
+            let file = files.files.get(file_id).ok_or(Error::InvalidRequest)?;
             let mut command = args(&[
                 "diff",
                 "--no-ext-diff",
@@ -93,11 +94,14 @@ pub async fn read(
                     drop(snapshot);
                     let root = session.scope.root.clone();
                     session.validate().await?;
-                    return tauri::async_runtime::spawn_blocking(move || {
-                        preview(&root, &raw, blocks)
+                    let preview_path = raw.clone();
+                    let mut result = tauri::async_runtime::spawn_blocking(move || {
+                        preview(&root, &preview_path, blocks)
                     })
                     .await
-                    .map_err(|_| Error::GitFailed)?;
+                    .map_err(|_| Error::GitFailed)??;
+                    result.revision = Some(worktree_revision(session, &raw, None).await?);
+                    return Ok(result);
                 }
                 _ => return Err(Error::InvalidRequest),
             }
@@ -106,8 +110,8 @@ pub async fn read(
     };
     command.push("--".into());
     command.push(native_path(&raw)?.into_os_string());
-    if let Some(original) = original {
-        command.push(native_path(&original)?.into_os_string());
+    if let Some(original) = &original {
+        command.push(native_path(original)?.into_os_string());
     }
     // Override settings that can make the patch ambiguous to a line-oriented viewer.
     let position = command
@@ -139,7 +143,75 @@ pub async fn read(
     } else {
         "patch"
     };
-    Ok(bounded(kind, patch, output.truncated, blocks))
+    let revision = if matches!(side, Side::Worktree) {
+        Some(worktree_revision(session, &raw, original.as_deref()).await?)
+    } else {
+        None
+    };
+    let mut result = bounded(kind, patch, output.truncated, blocks);
+    result.revision = revision;
+    Ok(result)
+}
+
+pub async fn worktree_revision(
+    session: &Session,
+    raw: &[u8],
+    original: Option<&[u8]>,
+) -> Result<String, Error> {
+    let current = single_worktree_revision(session, raw).await?;
+    match original {
+        Some(original) => Ok(format!(
+            "{current}:{}",
+            single_worktree_revision(session, original).await?
+        )),
+        None => Ok(current),
+    }
+}
+
+async fn single_worktree_revision(session: &Session, raw: &[u8]) -> Result<String, Error> {
+    let relative = native_path(raw)?;
+    if !relative
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err(Error::InvalidRequest);
+    }
+    let root = &session.scope.root;
+    let path = root.join(&relative);
+    let parent = path.parent().ok_or(Error::InvalidRequest)?;
+    match parent.canonicalize() {
+        Ok(actual) if actual == parent => {}
+        Ok(_) => return Err(Error::ScopeChanged),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok("missing".into()),
+        Err(_) => return Err(Error::ScopeChanged),
+    }
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok("missing".into()),
+        Err(_) => return Err(Error::StateChanged),
+    };
+    let output = if metadata.file_type().is_symlink() {
+        let target = fs::read_link(&path).map_err(|_| Error::StateChanged)?;
+        session
+            .git
+            .run_input(
+                root,
+                &["hash-object", "--no-filters", "--stdin"],
+                target.as_os_str().as_encoded_bytes(),
+                128,
+                true,
+            )
+            .await?
+    } else if metadata.is_file() {
+        let mut command = args(&["hash-object", "--no-filters", "--"]);
+        command.push(relative.into_os_string());
+        session.run(&command, 128).await?
+    } else {
+        return Err(Error::InvalidRequest);
+    };
+    let bytes = output.complete()?;
+    let value = bytes.strip_suffix(b"\n").ok_or(Error::GitFailed)?;
+    super::oid(value)
 }
 
 fn preview(root: &Path, raw: &[u8], blocks: usize) -> Result<Diff, Error> {
@@ -196,5 +268,6 @@ fn bounded(kind: &'static str, mut bytes: Vec<u8>, mut truncated: bool, blocks: 
         text: text(&bytes),
         truncated,
         can_expand: truncated && blocks < MAX_BLOCKS,
+        revision: None,
     }
 }

@@ -8,12 +8,17 @@ export interface FileEntry {
   originalPath: string | null;
   status: string;
   submodule?: boolean;
+  index?: string | null;
+  worktree?: string | null;
+  untracked?: boolean;
+  conflict?: boolean;
 }
 const props = defineProps<{
   files: FileEntry[];
   label: string;
   selected: number | null;
   listId: string;
+  fill?: boolean;
 }>();
 const emit = defineEmits<{ select: [id: number] }>();
 const viewport = ref<InstanceType<typeof VirtualRows>>();
@@ -24,14 +29,14 @@ const activeDescendant = computed(() =>
     : undefined,
 );
 const statuses: Record<string, string> = {
-  A: "Añadido",
-  M: "Modificado",
-  D: "Eliminado",
-  R: "Renombrado",
-  C: "Copiado",
-  T: "Tipo modificado",
-  U: "En conflicto",
-  "?": "Sin seguimiento",
+  A: "Added",
+  M: "Modified",
+  D: "Deleted",
+  R: "Renamed",
+  C: "Copied",
+  T: "Type changed",
+  U: "Unmerged",
+  "?": "Untracked",
 };
 function select(index: number) {
   const file = props.files[index];
@@ -57,8 +62,7 @@ function move(event: KeyboardEvent) {
     ref="viewport"
     :count="files.length"
     :row-height="42"
-    class="files"
-    :style="{ maxHeight: `${Math.min(files.length, 7) * 42}px` }"
+    :class="['files', { 'files-fill': fill }]"
     role="listbox"
     tabindex="0"
     :aria-label="label"
@@ -118,6 +122,13 @@ function move(event: KeyboardEvent) {
   padding: 0 12px;
   cursor: pointer;
   border-bottom: 1px solid var(--line);
+}
+.files {
+  max-height: 294px;
+}
+.files-fill {
+  flex: 1;
+  max-height: none;
 }
 .file-row:hover,
 .file-row[aria-selected="true"] {

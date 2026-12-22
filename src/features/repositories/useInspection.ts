@@ -12,6 +12,9 @@ import {
   getStatus,
   listCommits,
   repositoryError,
+  stageFiles,
+  unstageFiles,
+  createCommit as createLocalCommit,
   type Commit,
   type Diff,
   type DiffRequest,
@@ -32,16 +35,16 @@ const groupInfo: {
   label: string;
   status: keyof Status["files"][number];
 }[] = [
-  { side: "conflict", label: "Conflictos", status: "conflict" },
-  { side: "index", label: "Preparados", status: "index" },
-  { side: "worktree", label: "Pendientes", status: "worktree" },
-  { side: "untracked", label: "Sin seguimiento", status: "untracked" },
+  { side: "conflict", label: "Conflicts", status: "conflict" },
+  { side: "index", label: "Staged", status: "index" },
+  { side: "worktree", label: "Unstaged", status: "worktree" },
+  { side: "untracked", label: "Untracked", status: "untracked" },
 ];
 export const endpoints: Record<LocalSide, [string, string]> = {
-  index: ["HEAD", "Índice"],
-  worktree: ["Índice", "Directorio de trabajo"],
-  untracked: ["Archivo vacío", "Directorio de trabajo"],
-  conflict: ["Versiones del índice", "Directorio de trabajo"],
+  index: ["HEAD", "Index"],
+  worktree: ["Index", "Working tree"],
+  untracked: ["Archivo vacío", "Working tree"],
+  conflict: ["Versiones del index", "Working tree"],
 };
 
 export function useInspection(repoId: string, isOpening: () => boolean) {
@@ -50,6 +53,10 @@ export function useInspection(repoId: string, isOpening: () => boolean) {
   const statusBusy = ref(false);
   const statusError = ref("");
   const statusAt = ref<Date>();
+  const mutationBusy = ref(false);
+  const mutationError = ref("");
+  const createBusy = ref(false);
+  const createError = ref("");
   const history = shallowRef<Page>();
   const historyBusy = ref(false);
   const historyError = ref("");
@@ -136,6 +143,17 @@ export function useInspection(repoId: string, isOpening: () => boolean) {
     }
   });
 
+  function reselectLocal() {
+    if (!localSelection.value || localFile.value) return;
+    const previous = localSelection.value;
+    const replacement = groups.value
+      .flatMap((group) =>
+        group.files.map((file) => ({ side: group.side, path: file.path })),
+      )
+      .find(({ path }) => path === previous.path);
+    localSelection.value = replacement;
+  }
+
   async function readStatus() {
     if (statusBusy.value) return;
     statusBusy.value = true;
@@ -145,15 +163,7 @@ export function useInspection(repoId: string, isOpening: () => boolean) {
       if (!active) return;
       status.value = value;
       statusAt.value = new Date();
-      if (localSelection.value && !localFile.value) {
-        const old = localSelection.value;
-        const replacement = groups.value
-          .flatMap((group) =>
-            group.files.map((file) => ({ side: group.side, path: file.path })),
-          )
-          .find(({ path }) => path === old.path);
-        localSelection.value = replacement;
-      }
+      reselectLocal();
     } catch (error) {
       if (active) statusError.value = repositoryError(error);
     } finally {
@@ -180,6 +190,159 @@ export function useInspection(repoId: string, isOpening: () => boolean) {
       if (active) historyError.value = repositoryError(error);
     } finally {
       historyBusy.value = false;
+    }
+  }
+
+  async function changeFiles(
+    fileId: number,
+    revision: string | null,
+    stage: boolean,
+  ) {
+    if (!status.value || mutationBusy.value) return false;
+    mutationBusy.value = true;
+    mutationError.value = "";
+    try {
+      const next = stage
+        ? await stageFiles(repoId, status.value.version, [{ fileId, revision }])
+        : await unstageFiles(repoId, status.value.version, [
+            { fileId, revision },
+          ]);
+      status.value = next;
+      statusAt.value = new Date();
+      reselectLocal();
+      return true;
+    } catch (error) {
+      mutationError.value = repositoryError(
+        error,
+        "No se pudo actualizar el index. El mensaje y los archivos se conservan.",
+      );
+      await readStatus();
+      return false;
+    } finally {
+      mutationBusy.value = false;
+    }
+  }
+
+  async function changeGroup(side: "index" | "worktree" | "untracked") {
+    if (
+      !status.value ||
+      statusBusy.value ||
+      mutationBusy.value ||
+      createBusy.value
+    )
+      return;
+    const files =
+      groups.value
+        .find((group) => group.side === side)
+        ?.files.filter(
+          (file) => !file.submodule && !(file.index && file.worktree),
+        ) ?? [];
+    if (!files.length) return;
+    mutationBusy.value = true;
+    mutationError.value = "";
+    try {
+      for (let offset = 0; offset < files.length; offset += 100) {
+        const snapshot: Status | undefined = status.value;
+        if (!snapshot) throw new Error("Estado no disponible");
+        const selections = [];
+        for (const original of files.slice(offset, offset + 100)) {
+          const file = snapshot.files.find(
+            (entry) => entry.path === original.path,
+          );
+          if (
+            !file ||
+            file.index !== original.index ||
+            file.worktree !== original.worktree ||
+            file.originalPath !== original.originalPath ||
+            file.untracked !== original.untracked ||
+            file.conflict ||
+            file.submodule
+          ) {
+            throw new Error(
+              "El estado cambió. Actualiza y vuelve a intentarlo.",
+            );
+          }
+          const revision =
+            side === "index"
+              ? null
+              : (
+                  await getDiff({
+                    repoId,
+                    side,
+                    version: snapshot.version,
+                    fileId: file.id,
+                    blocks: 1,
+                  })
+                ).revision;
+          if (side !== "index" && !revision)
+            throw new Error("No se pudo comprobar el contenido de un archivo.");
+          selections.push({ fileId: file.id, revision });
+        }
+        if (status.value?.version !== snapshot.version)
+          throw new Error("El estado cambió. Actualiza y vuelve a intentarlo.");
+        const next: Status =
+          side === "index"
+            ? await unstageFiles(repoId, snapshot.version, selections)
+            : await stageFiles(repoId, snapshot.version, selections);
+        if (!active) return;
+        status.value = next;
+        statusAt.value = new Date();
+        reselectLocal();
+      }
+    } catch (error) {
+      if (active) {
+        mutationError.value = repositoryError(
+          error,
+          "No se pudo completar la acción. Algunos archivos pueden haberse actualizado; revisa el estado.",
+        );
+        await readStatus();
+      }
+    } finally {
+      mutationBusy.value = false;
+    }
+  }
+
+  async function createCommit(message: string) {
+    if (!status.value || createBusy.value) return null;
+    createBusy.value = true;
+    createError.value = "";
+    try {
+      const result = await createLocalCommit(
+        repoId,
+        status.value.head,
+        status.value.indexVersion,
+        message,
+      );
+      status.value = result.status;
+      statusAt.value = new Date();
+      reselectLocal();
+      await readHistory();
+      return result.commitId;
+    } catch (error) {
+      createError.value = repositoryError(
+        error,
+        "Git rechazó el commit. El borrador se conserva y se actualizó el estado.",
+      );
+      await readStatus();
+      return null;
+    } finally {
+      createBusy.value = false;
+    }
+  }
+
+  async function preview(side: LocalSide, fileId: number) {
+    if (!status.value) return undefined;
+    try {
+      return await getDiff({
+        repoId,
+        side,
+        version: status.value.version,
+        fileId,
+        blocks: 1,
+      });
+    } catch (error) {
+      mutationError.value = repositoryError(error);
+      return undefined;
     }
   }
 
@@ -252,6 +415,10 @@ export function useInspection(repoId: string, isOpening: () => boolean) {
     statusBusy,
     statusError,
     statusAt,
+    mutationBusy,
+    mutationError,
+    createBusy,
+    createError,
     history,
     historyBusy,
     historyError,
@@ -284,5 +451,12 @@ export function useInspection(repoId: string, isOpening: () => boolean) {
     retryDiff: () => {
       if (diffTarget.value) void readDiff(diffTarget.value, false);
     },
+    stageFile: (fileId: number, revision: string | null) =>
+      changeFiles(fileId, revision, true),
+    unstageFile: (fileId: number, revision: string | null) =>
+      changeFiles(fileId, revision, false),
+    changeGroup,
+    createCommit,
+    preview,
   };
 }

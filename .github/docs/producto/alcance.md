@@ -26,7 +26,7 @@ La columna de entrega indica la primera fase prevista para cada capacidad. Las f
 | Remotos | H3 · Configurar remotos, obtener cambios, integrar avances directos y publicar | H4 · Integrar ramas divergentes de forma guiada |
 | Integración | H1 · Identificar conflictos y operaciones pendientes | H4 · Merge, rebase, resolución visual, continuación y aborto |
 | Trabajo temporal y recuperación | H4 · Guardar, inspeccionar y aplicar un stash | H5 · Reflog, rescate en rama nueva, reset guiado y worktrees |
-| Preferencias | H1 · Tema del sistema y navegación por teclado | H2 · Identidad local y preferencias de vista. H5 · Atajos configurables |
+| Preferencias | H1 · Tema del sistema y navegación por teclado | H2 · Identidad global de GitKraft y recientes por defecto. H5 · Atajos configurables |
 
 ## Límites
 

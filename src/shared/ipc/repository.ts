@@ -24,6 +24,7 @@ export interface LocalFile {
 }
 export interface Status {
   version: string;
+  indexVersion: string;
   branch: string | null;
   head: string | null;
   operation: string | null;
@@ -67,6 +68,25 @@ export interface Diff {
   text: string;
   truncated: boolean;
   canExpand: boolean;
+  revision: string | null;
+}
+export interface Identity {
+  name: string | null;
+  email: string | null;
+}
+export interface RecentRepository {
+  id: number;
+  name: string;
+  root: string;
+}
+export interface AppSettings {
+  rememberRepositories: boolean;
+  repositories: RecentRepository[];
+  identity: Identity;
+}
+export interface FileSelection {
+  fileId: number;
+  revision: string | null;
 }
 export interface DiffRequest {
   repoId: string;
@@ -79,7 +99,7 @@ export interface DiffRequest {
 const errors = {
   GIT_UNAVAILABLE: "No se encontró Git. Comprueba la instalación.",
   GIT_FAILED:
-    "Git no pudo completar la lectura. Comprueba el acceso al repositorio y vuelve a intentarlo.",
+    "Git no pudo completar la operación. Comprueba el estado del repositorio y vuelve a intentarlo.",
   GIT_TIMEOUT: "Git tardó demasiado en responder. Vuelve a intentarlo.",
   NOT_REPOSITORY: "La carpeta elegida no pertenece a un repositorio Git.",
   BARE_REPOSITORY:
@@ -94,6 +114,18 @@ const errors = {
     "Los datos cambiaron. Actualiza el repositorio y repite la selección.",
   LIMIT_REACHED: "La lectura superó el límite de tamaño de esta vista.",
   CANCELLED: "La lectura se canceló. Vuelve a intentarlo.",
+  ALREADY_REPOSITORY: "La carpeta ya pertenece a un repositorio Git.",
+  INDEX_LOCKED:
+    "El index está ocupado por otra operación. Actualiza antes de reintentar.",
+  IDENTITY_REQUIRED:
+    "Configura el nombre y el correo de GitKraft en Configuración antes de crear el commit.",
+  INVALID_IDENTITY:
+    "Revisa el nombre y el correo de la identidad global de GitKraft.",
+  NOTHING_TO_COMMIT: "No hay archivos staged para crear el commit.",
+  CONFLICT:
+    "Resuelve los conflictos o termina la operación activa antes de continuar.",
+  INVALID_REQUEST:
+    "La solicitud no es válida. Actualiza el repositorio e inténtalo otra vez.",
 } as const;
 
 export function repositoryError(
@@ -130,6 +162,7 @@ const repository = shape({ id: string, name: string, root: string });
 const file = { id: integer, path: string, originalPath: nullable(string) };
 const status = shape({
   version: string,
+  indexVersion: string,
   branch: nullable(string),
   head: nullable(string),
   operation: nullable(string),
@@ -144,7 +177,7 @@ const status = shape({
     }),
   ),
 });
-const identity = {
+const commitIdentity = {
   id: string,
   author: string,
   date: string,
@@ -154,10 +187,12 @@ const identity = {
 const page = shape({
   version: string,
   cursor: nullable(string),
-  rows: array(shape({ ...identity, subject: string, refs: array(string) })),
+  rows: array(
+    shape({ ...commitIdentity, subject: string, refs: array(string) }),
+  ),
 });
 const commit = shape({
-  ...identity,
+  ...commitIdentity,
   version: string,
   message: string,
   parent: nullable(string),
@@ -177,6 +212,17 @@ const diff = shape({
   text: string,
   truncated: boolean,
   canExpand: boolean,
+  revision: nullable(string),
+});
+const identityShape = shape({
+  name: nullable(string),
+  email: nullable(string),
+});
+const recentRepository = shape({ id: integer, name: string, root: string });
+const appSettings = shape({
+  rememberRepositories: boolean,
+  repositories: array(recentRepository),
+  identity: identityShape,
 });
 
 async function read<T>(
@@ -193,6 +239,59 @@ export async function openRepository(): Promise<Repository | null> {
   return isTauri()
     ? read("open_repository", nullable(repository))
     : demoRepository;
+}
+export async function initializeRepository(
+  branchName: string,
+): Promise<Repository | null> {
+  return isTauri()
+    ? read("initialize_repository", nullable(repository), { branchName })
+    : null;
+}
+export async function getAppSettings(): Promise<AppSettings> {
+  return isTauri()
+    ? read("get_app_settings", appSettings)
+    : {
+        rememberRepositories: true,
+        repositories: [],
+        identity: { name: null, email: null },
+      };
+}
+export async function setRememberRepositories(
+  remember: boolean,
+  repoId?: string,
+): Promise<AppSettings> {
+  return isTauri()
+    ? read("set_remember_repositories", appSettings, { remember, repoId })
+    : getAppSettings();
+}
+export async function setGlobalIdentity(
+  name: string,
+  email: string,
+): Promise<AppSettings> {
+  return isTauri()
+    ? read("set_global_identity", appSettings, { name, email })
+    : {
+        rememberRepositories: true,
+        repositories: [],
+        identity: { name, email },
+      };
+}
+export async function openRecentRepository(
+  id: number,
+): Promise<Repository | null> {
+  return isTauri()
+    ? read("open_recent_repository", nullable(repository), { id })
+    : null;
+}
+export async function removeRecentRepository(id: number): Promise<AppSettings> {
+  return isTauri()
+    ? read("remove_recent_repository", appSettings, { id })
+    : getAppSettings();
+}
+export async function clearRecentRepositories(): Promise<AppSettings> {
+  return isTauri()
+    ? read("clear_recent_repositories", appSettings)
+    : getAppSettings();
 }
 export async function closeRepository(repoId: string): Promise<void> {
   if (isTauri()) await invoke("close_repository", { repoId });
@@ -220,4 +319,42 @@ export async function getCommit(
 }
 export async function getDiff(request: DiffRequest): Promise<Diff> {
   return isTauri() ? read("get_diff", diff, { request }) : demoDiff(request);
+}
+export async function stageFiles(
+  repoId: string,
+  expectedVersion: string,
+  files: FileSelection[],
+): Promise<Status> {
+  return isTauri()
+    ? read("stage_files", status, {
+        request: { repoId, expectedVersion, files },
+      })
+    : demoStatus;
+}
+export async function unstageFiles(
+  repoId: string,
+  expectedVersion: string,
+  files: FileSelection[],
+): Promise<Status> {
+  return isTauri()
+    ? read("unstage_files", status, {
+        request: { repoId, expectedVersion, files },
+      })
+    : demoStatus;
+}
+export async function createCommit(
+  repoId: string,
+  expectedHead: string | null,
+  expectedIndexVersion: string,
+  message: string,
+): Promise<{ commitId: string; status: Status }> {
+  const result = shape({ commitId: string, status });
+  return isTauri()
+    ? read("create_commit", result, {
+        request: { repoId, expectedHead, expectedIndexVersion, message },
+      })
+    : {
+        commitId: "demo-commit",
+        status: demoStatus,
+      };
 }

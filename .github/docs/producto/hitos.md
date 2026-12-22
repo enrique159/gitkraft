@@ -2,7 +2,7 @@
 
 [Guía principal](../../agents-instructions.md) · [Alcance](alcance.md) · [Pruebas](../ingenieria/pruebas.md)
 
-Secuencia propuesta, sin fechas comprometidas. H0 y H1 están completados en macOS arm64. H2 a H5 están pendientes. Cada uno añade un recorrido completo desde la interfaz hasta Git. Las mejoras de seguridad, accesibilidad y consumo forman parte de cada entrega.
+Secuencia propuesta, sin fechas comprometidas. H0 y H1 están completados en macOS arm64. H2 tiene la implementación y la validación automatizada hechas. El usuario probó la aplicación nativa con `npm run desktop` y confirmó que funciona correctamente; queda verificar el paquete de escritorio. H3 a H5 están pendientes. Cada uno añade un recorrido completo desde la interfaz hasta Git. Las mejoras de seguridad, accesibilidad y consumo forman parte de cada entrega.
 
 ## H0 · Base ejecutable
 
@@ -28,8 +28,17 @@ Secuencia propuesta, sin fechas comprometidas. H0 y H1 están completados en mac
 
 ## H2 · Primer ciclo de edición local
 
-- Inicializar repositorios, recordar recientes de forma controlada, preparar y retirar archivos, configurar identidad local explícitamente y crear commits.
-- **Salida.** Crear el primer commit de un repositorio. En otro, confirmar solo lo preparado y conservar cambios posteriores del mismo archivo. Un hook que rechaza el commit deja visible el borrador y el estado actualizado.
+- [x] Inicializar una carpeta con una rama inicial elegida. Conservar los archivos que ya contiene y rechazar una carpeta dentro de otro repositorio.
+- [x] Recordar hasta diez repositorios por defecto. Cambiar la preferencia desde Configuración; revalidar sus ubicaciones al abrir y permitir quitar uno o borrar la lista.
+- [x] Preparar y retirar rutas literales. Validar el estado del índice y la versión revisada del archivo antes de escribir.
+- [x] Si una ruta tiene cambios en el índice y en disco, mostrar las dos versiones antes de sustituir lo preparado.
+- [x] Guardar una identidad global de GitKraft en Configuración y aplicarla a los commits de cualquier repositorio sin cambiar la configuración de Git.
+- [x] Confirmar únicamente el índice, crear el primer commit y conservar el borrador cuando Git rechaza la operación.
+- [x] Cubrir con Git real la inicialización, los recientes, el cambio externo tras la vista previa, el primer commit, el commit parcial y el rechazo de un hook. Cubrir en Vue la advertencia de sustitución y la conservación del borrador.
+- [x] Probar la aplicación nativa con `npm run desktop`; el usuario confirma que funciona correctamente.
+- [ ] Revisar el paquete de escritorio con teclado, foco, temas claro y oscuro y ventana estrecha.
+- **Salida automatizada.** Crear el primer commit de un repositorio. En otro, confirmar solo lo preparado y conservar cambios posteriores del mismo archivo. Un hook que rechaza el commit conserva el índice y deja visible el borrador con el estado actualizado.
+- **Pendiente de cierre.** El usuario ejecutó `npm run desktop` y confirmó que la aplicación nativa funciona correctamente. Falta revisar el paquete de escritorio, incluidos teclado, foco, temas claro y oscuro y ventana estrecha.
 - **MVP local propuesto.** H0 a H2 permiten revisar y guardar cambios locales sin depender de un proveedor remoto.
 
 ## H3 · Colaboración habitual

@@ -1,4 +1,4 @@
-use super::{label, Error, Session};
+use super::{label, Error, Session, StatusSnapshot};
 use serde::Serialize;
 
 #[derive(Clone, Serialize)]
@@ -22,6 +22,7 @@ pub struct LocalFile {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub version: String,
+    pub index_version: String,
     pub branch: Option<String>,
     pub head: Option<String>,
     pub operation: Option<&'static str>,
@@ -29,6 +30,11 @@ pub struct Status {
 }
 
 pub async fn read(session: &Session) -> Result<Status, Error> {
+    let _write = session.write.lock().await;
+    read_locked(session).await
+}
+
+pub async fn read_locked(session: &Session) -> Result<Status, Error> {
     let mut snapshot = session.status.lock().await;
     let bytes = session
         .run(
@@ -46,10 +52,26 @@ pub async fn read(session: &Session) -> Result<Status, Error> {
         )
         .await?
         .complete()?;
+    let index_bytes = session
+        .run(&["ls-files", "--stage", "-z"], 16 * 1024 * 1024)
+        .await?
+        .complete()?;
     let mut status = parse(&bytes)?;
     status.operation = operation(&session.scope);
     status.version = session.next_id();
-    *snapshot = Some((status.version.clone(), status.files.clone()));
+    let index_version = snapshot
+        .as_ref()
+        .filter(|previous| previous.index_bytes == index_bytes)
+        .map(|previous| previous.index_version.clone())
+        .unwrap_or_else(|| session.next_id());
+    status.index_version = index_version.clone();
+    *snapshot = Some(StatusSnapshot {
+        version: status.version.clone(),
+        index_version,
+        head: status.head.clone(),
+        files: status.files.clone(),
+        index_bytes,
+    });
     Ok(status)
 }
 
@@ -140,6 +162,7 @@ pub fn parse(bytes: &[u8]) -> Result<Status, Error> {
     }
     Ok(Status {
         version: String::new(),
+        index_version: String::new(),
         branch,
         head,
         operation: None,

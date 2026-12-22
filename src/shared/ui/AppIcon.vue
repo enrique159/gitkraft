@@ -13,6 +13,12 @@ const paths = {
   refresh:
     "M3 11a9 9 0 0 1 15.6-5L21 9m0-6v6h-6M21 13a9 9 0 0 1-15.6 5L3 15m0 6v-6h6",
   close: "M6 6l12 12m0-12L6 18",
+  stage: "M12 4v16M4 12h16",
+  unstage: "M4 12h16",
+  copy: "M8 8h11v13H8zM16 8V4H4v13h4",
+  chevronDown: "M6 9l6 6 6-6",
+  chevronUp: "M6 15l6-6 6 6",
+  settings: "M4 6h5m4 0h7M4 12h9m4 0h3M4 18h3m4 0h9M9 3v6m8 0v6m-6 0v6",
 };
 defineProps<{ name: keyof typeof paths }>();
 </script>

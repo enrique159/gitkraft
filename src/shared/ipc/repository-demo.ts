@@ -18,6 +18,7 @@ const main = "104fd8f4c0bd1dab471fb190667ca160621709f9";
 const root = "7ab36414fad8a1acdc1fc87d18c6959aa4700553";
 export const demoStatus: Status = {
   version: "local",
+  indexVersion: "local-index",
   branch: "main",
   head: merge,
   operation: null,
@@ -115,6 +116,11 @@ export function demoDiff(request: DiffRequest): Diff {
     kind: preview ? "untracked" : "patch",
     truncated: false,
     canExpand: false,
+    revision: preview
+      ? "demo-revision"
+      : request.side === "worktree"
+        ? "demo-revision"
+        : null,
     text: preview
       ? "# Tareas\nRevisar el orden de prioridad.\n"
       : `@@ -8,3 +8,3 @@\n export function listarTareas(tareas) {\n-  return ${before};\n+  return ${after};\n }\n`,

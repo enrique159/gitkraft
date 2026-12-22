@@ -4,13 +4,13 @@
 
 ## Fronteras de confianza
 
-| Entrada | Riesgo | Medida |
-| --- | --- | --- |
-| Repositorio recibido de terceros | Configuración y hooks capaces de ejecutar programas | Verificar confianza antes de invocar Git en esa ubicación |
-| Texto de commits, archivos, referencias y errores | HTML, secuencias de control o enlaces engañosos | Renderizar como texto y hacer visibles caracteres ambiguos en acciones sensibles |
-| Petición de la WebView | Operación fuera de alcance | Autorizar sesión y ventana, validar entradas y comprobar estado en Rust |
-| Ruta o enlace simbólico | Acceso fuera del directorio autorizado | Validar el destino real y limitar la lectura al objeto previsto |
-| Remoto o asistente de credenciales | Filtración de secretos o ejecución externa | Limitar protocolos, ocultar credenciales y respetar el mecanismo de autenticación elegido |
+| Entrada                                           | Riesgo                                              | Medida                                                                                    |
+| ------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Repositorio recibido de terceros                  | Configuración y hooks capaces de ejecutar programas | Verificar confianza antes de invocar Git en esa ubicación                                 |
+| Texto de commits, archivos, referencias y errores | HTML, secuencias de control o enlaces engañosos     | Renderizar como texto y hacer visibles caracteres ambiguos en acciones sensibles          |
+| Petición de la WebView                            | Operación fuera de alcance                          | Autorizar sesión y ventana, validar entradas y comprobar estado en Rust                   |
+| Ruta o enlace simbólico                           | Acceso fuera del directorio autorizado              | Validar el destino real y limitar la lectura al objeto previsto                           |
+| Remoto o asistente de credenciales                | Filtración de secretos o ejecución externa          | Limitar protocolos, ocultar credenciales y respetar el mecanismo de autenticación elegido |
 
 ## Apertura y ejecución
 
@@ -20,6 +20,8 @@
 - Aceptar operaciones concretas. Validar referencias según su tipo, separar opciones y rutas con `--` cuando corresponda y usar rutas literales en comandos compatibles, por ejemplo `git --literal-pathspecs add -- <ruta>`. Un separador por sí solo no deshabilita patrones.
 - En vistas de lectura, evitar paginadores, diffs externos y conversiones de texto. Impedir descargas implícitas en clones parciales cuando se trabaja sin red. Si no se puede garantizar una lectura local, explicarlo antes de solicitar el objeto.
 - En escrituras de confianza, respetar hooks, firma y configuración del usuario. No saltar verificaciones al reintentar. Manejar peticiones de interacción sin dejarlas bloqueadas en una consola invisible.
+- Activar por defecto el recuerdo de repositorios. Guardar solo raíces y ubicaciones de metadatos en los datos privados de la aplicación. No guardar diffs, mensajes ni credenciales. Revalidar el alcance y volver a pedir confianza antes de abrir un reciente; al desactivarlo desde Configuración, borrar la lista.
+- Guardar la identidad global de GitKraft en las preferencias privadas de la aplicación y aplicarla solo al proceso de commit mediante opciones de configuración de ese proceso. No modificar `.git/config` ni la configuración global de Git. Excluir identidad y mensaje de commit de los registros.
 
 ## Tauri y WebView
 
@@ -29,12 +31,12 @@ Configurar una [política de seguridad de contenido](https://v2.tauri.app/securi
 
 ## Confirmación proporcional al riesgo
 
-| Nivel | Ejemplo | Interacción |
-| --- | --- | --- |
-| Consulta local | Historial o diff | Acceso directo en un repositorio de confianza |
-| Edición habitual | Preparar o retirar sin cambios simultáneos en ambos lados | Acción explícita, resultado visible y forma de corregirlo |
-| Escritura con alcance revisable | Commit, cambio de rama o push normal | Resumen de contenido, destino y acción inequívoca |
-| Pérdida o reescritura posible | Sustituir una versión intermedia del índice, descartar, eliminar referencias, enmendar, abortar, reset destructivo o publicación forzada | Vista previa, advertencia de pérdida, confirmación específica y opción segura inicial |
+| Nivel                           | Ejemplo                                                                                                                                  | Interacción                                                                           |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Consulta local                  | Historial o diff                                                                                                                         | Acceso directo en un repositorio de confianza                                         |
+| Edición habitual                | Preparar o retirar sin cambios simultáneos en ambos lados                                                                                | Acción explícita, resultado visible y forma de corregirlo                             |
+| Escritura con alcance revisable | Commit, cambio de rama o push normal                                                                                                     | Resumen de contenido, destino y acción inequívoca                                     |
+| Pérdida o reescritura posible   | Sustituir una versión intermedia del índice, descartar, eliminar referencias, enmendar, abortar, reset destructivo o publicación forzada | Vista previa, advertencia de pérdida, confirmación específica y opción segura inicial |
 
 Vincular la confirmación a la selección exacta y al estado revisado. Si cambian, invalidarla. Informar de lo que Git puede recuperar y de los cambios locales cuya pérdida puede ser definitiva.
 

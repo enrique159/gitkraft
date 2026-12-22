@@ -9,9 +9,9 @@ Una barra superior conserva el contexto de trabajo. La columna izquierda permite
 ```text
 ┌─ GitKraft  /  tienda  ·  feature/pagos ──── Obtener   Publicar ↑2 ─┐
 │ Repositorio   │ Cambios                     │ src/pago.ts          │
-│  Cambios   3  │ ▾ Preparados             1  │ Índice → Disco       │
+│  Cambios   3  │ ▾ Staged                 1  │ Index → Working tree │
 │  Historial    │   M  src/pago.ts            │ @@ calcularTotal @@  │
-│               │ ▾ Pendientes             3  │  18  − return base   │
+│               │ ▾ Unstaged               3  │  18  − return base   │
 │ ▾ Ramas       │   M  src/pago.ts            │  18  + return total  │
 │  main         │   M  test/pago.ts           │                      │
 │  feature/...  │   ?  notas.md               │  Preparar fragmento  │
@@ -23,12 +23,16 @@ Una barra superior conserva el contexto de trabajo. La columna izquierda permite
 
 Ejemplo del alcance completo. Mostrar únicamente funciones implementadas. «Cambios 3» cuenta rutas únicas. El mismo archivo tiene una versión preparada y otra pendiente. Al elegir Historial, la lista pasa a ser el [grafo](grafo.md) y el inspector muestra el commit, sus padres y los archivos modificados.
 
+En la vista Cambios, el área de archivos se desplaza por separado y el compositor del commit permanece anclado al borde inferior de la columna. Las listas largas crecen para aprovechar el espacio libre hasta el compositor. Mantenerlo compacto para reservar más espacio visible a los archivos.
+
+El compositor ocupa el ancho de la columna hasta sus bordes. Su control lo contrae en una barra horizontal y vuelve a expandirlo sin perder el mensaje. La última actualización se muestra en la cabecera y el campo indica su propósito dentro del propio cuadro.
+
 ## Jerarquía y acabado
 
 - Reservar el contraste más alto para la selección, el código y la acción principal del panel. Evitar que una acción remota compita con «Confirmar» mientras se revisa el índice.
 - Partir de superficies neutras, divisores finos, un color de acento y una escala de espaciado de 4, 8, 12, 16 y 24 px. Definir variables por función, por ejemplo `--surface-panel`, `--text-muted`, `--focus-ring` y `--diff-added-bg`. Ajustar por tema.
 - Usar tipografía del sistema para controles y monoespaciada para código, identificadores y alineación numérica. Dar más espacio al nombre de archivo que a la ruta. Permitir consultar y copiar la ruta completa.
-- Acompañar iconos con etiquetas en acciones frecuentes. Expresar adiciones, eliminaciones, renombres y conflictos mediante símbolos y texto además de color.
+- Usar la terminología de Git en inglés, como «Staged», «Unstaged», «Untracked», «stage», «unstage», «index» y «working tree». Mantener las explicaciones en español. Los botones de icono tienen nombre accesible y muestran su acción al pasar el puntero o recibir foco. Expresar estados mediante símbolos y texto además de color.
 - Usar transiciones breves solo cuando aclaren un cambio de contexto. Suspenderlas al solicitar movimiento reducido. Evitar animaciones continuas en reposo.
 - En ventanas pequeñas, contraer primero la navegación y pasar el inspector a una vista con «Volver». Conservar posición de desplazamiento y foco. En ventanas amplias permitir el [diff lado a lado](diff.md).
 

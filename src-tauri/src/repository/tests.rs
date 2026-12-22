@@ -2,17 +2,21 @@ use super::*;
 use std::{
     fs,
     process::Command,
+    sync::atomic::{AtomicU64, Ordering},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("gitkraft-{}-{stamp}", std::process::id()));
+        let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("gitkraft-{}-{stamp}-{serial}", std::process::id()));
         fs::create_dir(&path).unwrap();
         let fixture = Self(path.canonicalize().unwrap());
         fixture.git(&["init", "--initial-branch=main"]);
@@ -79,6 +83,10 @@ impl Drop for Fixture {
     }
 }
 
+fn fixture_identity() -> identity::Identity {
+    identity::Identity::new("GitKraft Fixture".into(), "fixture@example.invalid".into()).unwrap()
+}
+
 #[test]
 fn empty_repository_and_untracked_preview() {
     tauri::async_runtime::block_on(async {
@@ -120,6 +128,69 @@ fn empty_repository_and_untracked_preview() {
             .await
             .unwrap();
         assert!(result.text.contains("+example"));
+    });
+}
+
+#[test]
+fn initializes_a_nested_repository_with_an_explicit_branch() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("created-here");
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("keep.txt"), b"existing data\n").unwrap();
+        let git = Git::new(Arc::new(Semaphore::new(2)));
+        initialize_git(&git, &path, "work-start").await.unwrap();
+        let scope = Scope::inspect(path.clone()).unwrap();
+        assert_eq!(scope.root, path);
+        let session = Session::open("initial".into(), scope, Arc::new(Semaphore::new(2)))
+            .await
+            .unwrap();
+        let status = status::read(&session).await.unwrap();
+        assert_eq!(status.branch.as_deref(), Some("work-start"));
+        assert_eq!(status.head, None);
+        assert_eq!(
+            fs::read(session.scope.root.join("keep.txt")).unwrap(),
+            b"existing data\n"
+        );
+    });
+}
+
+#[test]
+fn recent_repositories_are_enabled_by_default_and_global_settings_persist() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        let session = fixture.open().await;
+        let path = fixture.0.join("preferences.json");
+        let preferences = Preferences::load(path.clone());
+        let initial = preferences.settings().await;
+        assert!(initial.remember_repositories);
+        assert!(initial.repositories.is_empty());
+        assert!(initial.identity.name.is_none());
+        preferences
+            .set_remember(true, Some(&session))
+            .await
+            .unwrap();
+        preferences
+            .set_identity("GitKraft Fixture".into(), "fixture@example.invalid".into())
+            .await
+            .unwrap();
+        let remembered = Preferences::load(path.clone()).settings().await;
+        assert!(remembered.remember_repositories);
+        assert_eq!(remembered.repositories.len(), 1);
+        assert_eq!(remembered.repositories[0].root, visible(&fixture.0));
+        assert_eq!(
+            remembered.identity.name.as_deref(),
+            Some("GitKraft Fixture")
+        );
+        assert_eq!(
+            remembered.identity.email.as_deref(),
+            Some("fixture@example.invalid")
+        );
+        preferences.remove(0).await.unwrap();
+        assert!(preferences.settings().await.repositories.is_empty());
+        preferences.set_remember(false, None).await.unwrap();
+        assert!(!preferences.settings().await.remember_repositories);
+        let _ = fs::remove_file(path);
     });
 }
 
@@ -291,5 +362,219 @@ fn reports_a_merge_conflict_without_resolving_it() {
         assert_eq!(diff.kind, "conflict");
         assert_eq!(index, fs::read(fixture.0.join(".git/index")).unwrap());
         assert!(marker.is_file());
+    });
+}
+
+#[test]
+fn stage_revalidates_the_reviewed_worktree_and_unstage_preserves_disk() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        fixture.write("file", b"base\n");
+        fixture.git(&["add", "file"]);
+        fixture.git(&["commit", "-m", "Base"]);
+        fixture.write("file", b"version A\n");
+        let session = fixture.open().await;
+        let initial = status::read(&session).await.unwrap();
+        let [file] = initial.files.as_slice() else {
+            panic!("expected one changed path")
+        };
+        let preview = diff::read(&session, diff::Side::Worktree, &initial.version, file.id, 1)
+            .await
+            .unwrap();
+        fixture.write("file", b"version B\n");
+        let stale = mutate_files(
+            &session,
+            FileMutationRequest {
+                repo_id: session.id.clone(),
+                expected_version: initial.version.clone(),
+                files: vec![FileSelection {
+                    file_id: file.id,
+                    revision: preview.revision,
+                }],
+            },
+            true,
+        )
+        .await;
+        assert_eq!(stale.err(), Some(Error::StateChanged));
+        assert!(fixture.git(&["diff", "--cached", "--name-only"]).is_empty());
+
+        let current = status::read(&session).await.unwrap();
+        let file = current.files.first().unwrap();
+        let preview = diff::read(&session, diff::Side::Worktree, &current.version, file.id, 1)
+            .await
+            .unwrap();
+        mutate_files(
+            &session,
+            FileMutationRequest {
+                repo_id: session.id.clone(),
+                expected_version: current.version,
+                files: vec![FileSelection {
+                    file_id: file.id,
+                    revision: preview.revision,
+                }],
+            },
+            true,
+        )
+        .await
+        .unwrap();
+
+        fixture.write("file", b"version C\n");
+        let mixed = status::read(&session).await.unwrap();
+        let file = mixed.files.first().unwrap();
+        assert_eq!((file.index, file.worktree), (Some('M'), Some('M')));
+        let working = diff::read(&session, diff::Side::Worktree, &mixed.version, file.id, 1)
+            .await
+            .unwrap();
+        mutate_files(
+            &session,
+            FileMutationRequest {
+                repo_id: session.id.clone(),
+                expected_version: mixed.version,
+                files: vec![FileSelection {
+                    file_id: file.id,
+                    revision: working.revision,
+                }],
+            },
+            false,
+        )
+        .await
+        .unwrap();
+        let after = status::read(&session).await.unwrap();
+        let [file] = after.files.as_slice() else {
+            panic!("expected one remaining worktree change")
+        };
+        assert_eq!((file.index, file.worktree), (None, Some('M')));
+        assert_eq!(fs::read(fixture.0.join("file")).unwrap(), b"version C\n");
+    });
+}
+
+#[test]
+fn commit_uses_only_the_index_and_keeps_the_worktree_version() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        fixture.write("file", b"version A\n");
+        fixture.git(&["add", "file"]);
+        fixture.git(&["commit", "-m", "Base"]);
+        fixture.write("file", b"version B\n");
+        fixture.git(&["add", "file"]);
+        fixture.git(&["config", "--local", "user.name", "Repository Identity"]);
+        fixture.git(&[
+            "config",
+            "--local",
+            "user.email",
+            "repository@example.invalid",
+        ]);
+        fixture.write("file", b"version C\n");
+        let session = fixture.open().await;
+        let current = status::read(&session).await.unwrap();
+        let [file] = current.files.as_slice() else {
+            panic!("expected one partially staged path")
+        };
+        assert_eq!((file.index, file.worktree), (Some('M'), Some('M')));
+        let result = create_commit_session(
+            &session,
+            CommitRequest {
+                repo_id: session.id.clone(),
+                expected_head: current.head,
+                expected_index_version: current.index_version,
+                message: "Save the prepared version\n".into(),
+            },
+            &fixture_identity(),
+        )
+        .await
+        .unwrap();
+        assert!(!result.commit_id.is_empty());
+        assert_eq!(fixture.git(&["show", "HEAD:file"]), "version B\n");
+        assert_eq!(
+            fixture
+                .git(&["show", "-s", "--format=%an <%ae>", "HEAD"])
+                .trim(),
+            "GitKraft Fixture <fixture@example.invalid>"
+        );
+        assert_eq!(
+            fixture
+                .git(&["config", "--local", "--get", "user.name"])
+                .trim(),
+            "Repository Identity"
+        );
+        assert_eq!(
+            fixture
+                .git(&["config", "--local", "--get", "user.email"])
+                .trim(),
+            "repository@example.invalid"
+        );
+        assert_eq!(fs::read(fixture.0.join("file")).unwrap(), b"version C\n");
+        let [file] = result.status.files.as_slice() else {
+            panic!("expected the later edit to remain pending")
+        };
+        assert_eq!((file.index, file.worktree), (None, Some('M')));
+    });
+}
+
+#[test]
+fn creates_the_first_commit_without_a_head() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        fixture.write("first.txt", b"first commit\n");
+        fixture.git(&["add", "first.txt"]);
+        let session = fixture.open().await;
+        let current = status::read(&session).await.unwrap();
+        assert_eq!(current.head, None);
+        let result = create_commit_session(
+            &session,
+            CommitRequest {
+                repo_id: session.id.clone(),
+                expected_head: None,
+                expected_index_version: current.index_version,
+                message: "First saved change\n".into(),
+            },
+            &fixture_identity(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(fixture.git(&["show", "HEAD:first.txt"]), "first commit\n");
+        assert_eq!(result.status.files.len(), 0);
+        assert_eq!(
+            result.status.head.as_deref(),
+            Some(result.commit_id.as_str())
+        );
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn rejected_commit_keeps_the_index_and_global_identity() {
+    use std::os::unix::fs::PermissionsExt;
+
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        fixture.write("file", b"prepared\n");
+        fixture.git(&["add", "file"]);
+        let session = fixture.open().await;
+        let identity = fixture_identity();
+        let staged = fixture.git(&["diff", "--cached", "--", "file"]);
+        let hook = fixture.0.join(".git/hooks/pre-commit");
+        fs::write(&hook, b"#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        let current = status::read(&session).await.unwrap();
+        let result = create_commit_session(
+            &session,
+            CommitRequest {
+                repo_id: session.id.clone(),
+                expected_head: current.head,
+                expected_index_version: current.index_version,
+                message: "Keep this draft\n".into(),
+            },
+            &identity,
+        )
+        .await;
+        assert_eq!(result.err(), Some(Error::GitFailed));
+        assert_eq!(staged, fixture.git(&["diff", "--cached", "--", "file"]));
+        assert!(!fixture
+            .command(&["rev-parse", "--verify", "HEAD"])
+            .status
+            .success());
+        assert_eq!(identity.name.as_deref(), Some("GitKraft Fixture"));
+        assert_eq!(identity.email.as_deref(), Some("fixture@example.invalid"));
     });
 }

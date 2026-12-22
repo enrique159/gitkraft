@@ -52,7 +52,7 @@ En el frontend, mantener componentes, composables y pruebas junto a cada funció
 2. Vue solicita datos para la vista activa. Rust devuelve una instantánea con versión y solo los campos necesarios. El disco y Git siguen siendo la fuente de verdad.
 3. Un observador o una operación propia invalida los datos afectados. Agrupar avisos repetidos y consultar de nuevo. Protegerse de eventos perdidos comprobando el estado antes de escribir.
 4. Al cambiar de selección, cancelar lecturas prescindibles y descartar respuestas tardías. Al cerrar, soltar observadores, cachés y canales. Resolver primero el destino de las escrituras en curso.
-5. Persistir únicamente las preferencias y los recientes habilitados en el directorio de datos de la aplicación. Mantener separados los datos de cada copia de trabajo. Evitar archivos auxiliares en el repositorio.
+5. Persistir la identidad global de GitKraft y las preferencias en el directorio de datos de la aplicación; recordar ubicaciones recientes por defecto, con opción para desactivar y borrar la lista. Mantener separados los datos de cada copia de trabajo. Evitar archivos auxiliares en el repositorio.
 
 ## Concurrencia
 

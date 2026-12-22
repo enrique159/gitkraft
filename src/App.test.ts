@@ -24,10 +24,10 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-function get(selector: string) {
+function get<T extends HTMLElement = HTMLElement>(selector: string): T {
   const element = document.querySelector<HTMLElement>(selector);
   if (!element) throw new Error("Missing element " + selector);
-  return element;
+  return element as T;
 }
 
 async function flushPromises() {
@@ -35,10 +35,35 @@ async function flushPromises() {
 }
 
 const ipc = vi.mocked(invoke);
+const defaultSettings = {
+  rememberRepositories: true,
+  repositories: [],
+  identity: { name: null, email: null },
+};
+Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+  configurable: true,
+  value() {
+    this.setAttribute("open", "");
+  },
+});
+Object.defineProperty(HTMLDialogElement.prototype, "close", {
+  configurable: true,
+  value() {
+    this.removeAttribute("open");
+  },
+});
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(isTauri).mockReturnValue(true);
-  ipc.mockResolvedValue(fixtures.success);
+  ipc.mockImplementation(async (command) => {
+    if (command === "get_app_settings")
+      return {
+        rememberRepositories: true,
+        repositories: [],
+        identity: { name: null, email: null },
+      };
+    return fixtures.success;
+  });
 });
 
 describe("Git diagnostic", () => {
@@ -46,7 +71,12 @@ describe("Git diagnostic", () => {
     app = mountApp();
     expect(get("[role=status]").textContent?.trim()).toContain("Comprobando");
     await flushPromises();
-    expect(ipc).toHaveBeenCalledExactlyOnceWith("check_git");
+    expect(
+      ipc.mock.calls.filter(([command]) => command === "check_git"),
+    ).toHaveLength(1);
+    expect(
+      ipc.mock.calls.filter(([command]) => command === "get_app_settings"),
+    ).toHaveLength(1);
     expect(get("[role=status]").textContent?.trim()).toBe("Git 2.47.1");
   });
   it("recovers from an absent executable on manual retry", async () => {
@@ -85,8 +115,42 @@ describe("Welcome view", () => {
       "true",
     );
   });
+  it("puts the global identity and recent preference in settings", async () => {
+    app = mountApp();
+    await flushPromises();
+    expect(get('[aria-label="Configuración"]')).toBeTruthy();
+    expect(document.querySelector(".remember-option")).toBeNull();
+    get('[aria-label="Configuración"]').click();
+    await nextTick();
+    expect(get(".settings-dialog").hasAttribute("open")).toBe(true);
+    expect(get<HTMLInputElement>('[type="checkbox"]').checked).toBe(true);
+    get<HTMLInputElement>('[autocomplete="name"]').value = "Ada Lovelace";
+    get<HTMLInputElement>('[autocomplete="name"]').dispatchEvent(
+      new Event("input", { bubbles: true }),
+    );
+    get<HTMLInputElement>('[autocomplete="email"]').value =
+      "ada@example.invalid";
+    get<HTMLInputElement>('[autocomplete="email"]').dispatchEvent(
+      new Event("input", { bubbles: true }),
+    );
+    await nextTick();
+    ipc.mockResolvedValueOnce({
+      rememberRepositories: true,
+      repositories: [],
+      identity: { name: "Ada Lovelace", email: "ada@example.invalid" },
+    });
+    get(".settings-save").click();
+    await flushPromises();
+    expect(
+      ipc.mock.calls.some(([command]) => command === "set_global_identity"),
+    ).toBe(true);
+    expect(get(".settings-dialog [role=status]").textContent).toContain(
+      "Identidad guardada",
+    );
+  });
   it("opens from the keyboard, escapes the name and preserves the session on cancel", async () => {
     ipc.mockImplementation(async (command) => {
+      if (command === "get_app_settings") return defaultSettings;
       if (command === "open_repository")
         return { ...demoRepository, name: "<b>demo</b>" };
       if (command === "get_status") return demoStatus;
@@ -138,8 +202,132 @@ describe("Welcome view", () => {
 });
 
 describe("Repository inspection", () => {
+  it("lets long change lists fill the panel above the commit composer", async () => {
+    const files = Array.from({ length: 10 }, (_, id) => ({
+      ...demoStatus.files[0],
+      id,
+      path: `src/file-${id}.ts`,
+      index: "M",
+      worktree: null,
+      untracked: false,
+      conflict: false,
+      submodule: false,
+    }));
+    ipc.mockImplementation(async (command) => {
+      if (command === "get_app_settings") return defaultSettings;
+      if (command === "open_repository") return demoRepository;
+      if (command === "get_status") return { ...demoStatus, files };
+      if (command === "list_commits") return demoHistory;
+      return fixtures.success;
+    });
+    app = mountApp();
+    get(".primary").click();
+    await flushPromises();
+    expect(get(".file-group-fill").classList.contains("file-group-fill")).toBe(
+      true,
+    );
+    expect(get(".files-fill").classList.contains("files-fill")).toBe(true);
+    expect(get(".commit-panel").parentElement).toBe(
+      get('[aria-labelledby="changes-title"]'),
+    );
+  });
+
+  it("reviews both versions before staging and keeps a commit draft on failure", async () => {
+    const stagedStatus = {
+      ...demoStatus,
+      version: "after-stage",
+      indexVersion: "index-after-stage",
+      files: demoStatus.files.map((file, index) =>
+        index === 0 ? { ...file, index: "M", worktree: null } : file,
+      ),
+    };
+    ipc.mockImplementation(async (command, args) => {
+      if (command === "open_repository") return demoRepository;
+      if (command === "get_app_settings")
+        return {
+          rememberRepositories: true,
+          repositories: [],
+          identity: { name: null, email: null },
+        };
+      if (command === "get_status") return demoStatus;
+      if (command === "list_commits") return demoHistory;
+      if (command === "get_diff")
+        return demoDiff(
+          (args as { request: Parameters<typeof demoDiff>[0] }).request,
+        );
+      if (command === "stage_files") return stagedStatus;
+      if (command === "set_global_identity") {
+        const request = args as { name: string; email: string };
+        return {
+          rememberRepositories: true,
+          repositories: [],
+          identity: { name: request.name, email: request.email },
+        };
+      }
+      if (command === "create_commit") throw "GIT_FAILED";
+      return fixtures.success;
+    });
+    app = mountApp();
+    get(".primary").click();
+    await flushPromises();
+    const pending = get('[aria-label="Unstaged"]');
+    pending.focus();
+    pending.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    await flushPromises();
+    get(".file-action").click();
+    await flushPromises();
+    expect(get(".replace-dialog").hasAttribute("open")).toBe(true);
+    expect(get(".replace-dialog").textContent).toContain("Versión staged");
+    expect(ipc.mock.calls.some(([command]) => command === "stage_files")).toBe(
+      false,
+    );
+    Array.from(get(".replace-dialog").querySelectorAll("button"))
+      .find((button) => button.textContent?.includes("Stage cambio unstaged"))
+      ?.click();
+    await flushPromises();
+    expect(ipc.mock.calls.some(([command]) => command === "stage_files")).toBe(
+      true,
+    );
+
+    get('[aria-label="Configuración"]').click();
+    await nextTick();
+    get<HTMLInputElement>('[autocomplete="name"]').value = "Ada Lovelace";
+    get<HTMLInputElement>('[autocomplete="name"]').dispatchEvent(
+      new Event("input", { bubbles: true }),
+    );
+    get<HTMLInputElement>('[autocomplete="email"]').value =
+      "ada@example.invalid";
+    get<HTMLInputElement>('[autocomplete="email"]').dispatchEvent(
+      new Event("input", { bubbles: true }),
+    );
+    await nextTick();
+    get(".settings-save").click();
+    await flushPromises();
+    get(".settings-close").click();
+    get<HTMLTextAreaElement>("#commit-message").value = "Keep this draft";
+    get<HTMLTextAreaElement>("#commit-message").dispatchEvent(
+      new Event("input", { bubbles: true }),
+    );
+    await nextTick();
+    expect(get(".commit-submit").hasAttribute("disabled")).toBe(false);
+    get(".commit-submit").click();
+    await flushPromises();
+    expect(
+      ipc.mock.calls.some(([command]) => command === "create_commit"),
+    ).toBe(true);
+    expect(get<HTMLTextAreaElement>("#commit-message").value).toBe(
+      "Keep this draft",
+    );
+    expect(get(".commit-form [role=alert]").textContent).toContain(
+      "Git no pudo completar la operación",
+    );
+  });
+
   it("shows both sides of a partially staged file while counting it once", async () => {
     ipc.mockImplementation(async (command, args) => {
+      if (command === "get_app_settings") return defaultSettings;
       if (command === "open_repository") return demoRepository;
       if (command === "get_status") return demoStatus;
       if (command === "list_commits") return demoHistory;
@@ -153,7 +341,12 @@ describe("Repository inspection", () => {
     get(".primary").click();
     await flushPromises();
     expect(get(".repo-nav .count").textContent?.trim()).toBe("2");
-    const staged = get('[aria-label="Preparados"]');
+    const changesPanel = get('[aria-labelledby="changes-title"]');
+    const changeScroll = get(".collection-body");
+    const commitPanel = get(".commit-panel");
+    expect(commitPanel.parentElement).toBe(changesPanel);
+    expect(changeScroll.contains(commitPanel)).toBe(false);
+    const staged = get('[aria-label="Staged"]');
     staged.focus();
     staged.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
@@ -165,9 +358,7 @@ describe("Repository inspection", () => {
     );
     get(".linked-diff button").click();
     await flushPromises();
-    expect(get(".diff-comparison").textContent).toContain(
-      "Directorio de trabajo",
-    );
+    expect(get(".diff-comparison").textContent).toContain("Working tree");
     expect(get(".diff-lines").textContent).toContain(".sort(porPrioridad)");
   });
 
@@ -175,6 +366,7 @@ describe("Repository inspection", () => {
     let resolveOld: (value: typeof demoStatus) => void = () => {};
     let opened = false;
     ipc.mockImplementation(async (command, args) => {
+      if (command === "get_app_settings") return defaultSettings;
       if (command === "open_repository") {
         if (opened) return { id: "new", name: "Segundo", root: "/segundo" };
         opened = true;

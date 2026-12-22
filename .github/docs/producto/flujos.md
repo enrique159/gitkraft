@@ -9,14 +9,21 @@
 3. Al recuperar el foco, agrupar los cambios detectados y actualizar lo afectado. Ofrecer «Actualizar» en cualquier estado recuperable.
 4. Al cambiar de repositorio, separar selecciones y borradores por directorio de trabajo. Si hay una escritura activa, mantener su progreso asociado al repositorio original.
 
-| Situación | Respuesta visible |
-| --- | --- |
-| Carpeta sin Git | Permitir elegir otra o iniciar el flujo explícito de inicialización |
-| Repositorio sin commits | Identificar la rama inicial y explicar cómo crear el primer commit |
-| Directorio limpio | Mostrar «Sin cambios locales» y ofrecer el historial |
-| HEAD separado | Mostrar el identificador y ofrecer crear una rama para conservar el trabajo |
-| Estado sin actualizar | Marcar la última lectura y desactivar acciones que dependan de datos vencidos |
-| Operación interrumpida | Identificar el tipo y ofrecer solo acciones compatibles con el estado real |
+| Situación               | Respuesta visible                                                             |
+| ----------------------- | ----------------------------------------------------------------------------- |
+| Carpeta sin Git         | Permitir elegir otra o iniciar el flujo explícito de inicialización           |
+| Repositorio sin commits | Identificar la rama inicial y explicar cómo crear el primer commit            |
+| Directorio limpio       | Mostrar «Sin cambios locales» y ofrecer el historial                          |
+| HEAD separado           | Mostrar el identificador y ofrecer crear una rama para conservar el trabajo   |
+| Estado sin actualizar   | Marcar la última lectura y desactivar acciones que dependan de datos vencidos |
+| Operación interrumpida  | Identificar el tipo y ofrecer solo acciones compatibles con el estado real    |
+
+## Inicializar y volver a abrir
+
+- La acción de inicializar pide una rama inicial y una carpeta mediante el selector del sistema. Antes de escribir, muestra la ubicación y confirma que solo añadirá metadatos `.git`; conserva los archivos que ya existen.
+- Rechazar una carpeta que ya pertenezca a otro repositorio o que esté dentro de uno. Git valida el nombre de rama antes de crear metadatos.
+- Los recientes están activados al inicio. Recordar hasta diez raíces en los datos privados de la aplicación. Desactivarlos desde Configuración borra la lista. Al abrir uno, comprobar que la raíz y los metadatos siguen siendo los mismos y pedir confianza otra vez.
+- Permitir quitar una entrada o borrar la lista. Una ruta desaparecida o con alcance cambiado se puede quitar desde la bienvenida.
 
 ## Preparar y confirmar
 
@@ -24,8 +31,12 @@ Supongamos que `notas.md` contiene «A» en el último commit, «B» en el índi
 
 1. Revisar por separado los dos cambios. «Preparar archivo» añade todo el cambio pendiente al índice. «Retirar de preparados» modifica el índice y conserva el archivo en disco.
 2. Al confirmar lo ya preparado, mostrar el número de archivos del índice y la rama de destino. Para este ejemplo, el commit debe guardar B y dejar C en disco como cambio pendiente.
-3. Si falta identidad, ofrecer completar la configuración local con alcance visible. Si el índice está vacío o hay conflictos sin resolver, explicar el bloqueo. Reservar los commits vacíos intencionales para una opción avanzada.
-4. Conservar el mensaje si falla la firma o un hook. Leer de nuevo el estado porque el proceso pudo modificar archivos. Tras el éxito, mostrar el identificador resultante y actualizar historial e índice.
+3. Si falta identidad, pedir que se configure nombre y correo en Configuración. La identidad de GitKraft se aplica a los commits de todos los repositorios sin modificar `.git/config` ni la configuración global de Git. Si el índice está vacío o hay conflictos sin resolver, explicar el bloqueo. Reservar los commits vacíos intencionales para una opción avanzada.
+4. Enviar el mensaje por stdin y conservarlo si falla la firma o un hook. Leer de nuevo el estado porque el proceso pudo modificar archivos. Tras el éxito, mostrar el identificador resultante y actualizar historial e índice.
+
+Las acciones de preparar y retirar verifican la versión del estado, HEAD y el índice. Preparar una ruta también verifica la revisión del contenido que se mostró. Ante un cambio externo, rechazar antes de escribir y actualizar. Si la misma ruta tiene cambios preparados y pendientes, mostrar ambos diffs y pedir una confirmación específica antes de sustituir la versión del índice.
+
+Cada listado permite preparar o retirar los archivos disponibles en lotes de hasta cien. La acción de grupo deja fuera submódulos y archivos con cambios en ambos lados del índice, que requieren revisión individual. Si falla un lote, los anteriores pueden haberse aplicado y se actualiza el estado.
 
 **Protección de versiones intermedias.** En este ejemplo, tanto preparar todo C como retirar B pueden hacer que B deje de estar accesible desde el índice. Si hay cambios en ambos lados, mostrar la versión que se sustituirá y permitir revisar los dos diffs antes de confirmar la sustitución. Conservar el archivo en disco por sí solo no garantiza que se conserve esa versión intermedia.
 
