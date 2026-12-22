@@ -1,0 +1,47 @@
+# Integración con Git
+
+[Guía principal](../../agents-instructions.md) · [Elección del motor](../decisiones/0001-motor-git.md) · [Seguridad](seguridad.md)
+
+Las siguientes pautas describen el adaptador propuesto para el ejecutable de Git. Las reglas de conservación de datos se aplican con cualquier motor.
+
+## Descubrimiento y consultas
+
+Tras la comprobación de confianza, localizar la raíz, el directorio Git y el directorio común mediante [git rev-parse](https://git-scm.com/docs/git-rev-parse). No deducir la estructura buscando una carpeta `.git`. Puede ser un archivo que apunta a otra ubicación. Distinguir rama sin primer commit, HEAD separado y repositorio bare.
+
+| Necesidad | Punto de partida en repositorios de confianza |
+| --- | --- |
+| Estado | `git --no-optional-locks status --porcelain=v2 --branch -z` |
+| Diferencias pendientes | `git diff --no-ext-diff --no-textconv` |
+| Diferencias preparadas | `git diff --cached --no-ext-diff --no-textconv` |
+| Ramas y etiquetas | `git for-each-ref` con campos explícitos |
+| Historial | Recorrido topológico por lotes con identificadores y padres completos, desde referencias resueltas |
+
+Estos ejemplos muestran la semántica de cada consulta. El adaptador debe añadir las restricciones de ejecución, límites y selección de rutas de cada caso. Ver las referencias de [estado](https://git-scm.com/docs/git-status), [diff](https://git-scm.com/docs/git-diff), [referencias](https://git-scm.com/docs/git-for-each-ref) e [historial](https://git-scm.com/docs/git-log).
+
+## Interpretación del estado
+
+- Leer bytes delimitados por NUL. En porcelain v2, distinguir cabeceras, entradas ordinarias (`1`), renombres o copias (`2`, con una ruta original adicional), conflictos (`u`), archivos sin seguimiento (`?`) e ignorados (`!` si se solicitaron). Respetar espacios y saltos de línea en los nombres.
+- Para entradas ordinarias, el primer carácter de `XY` describe el índice frente a HEAD y el segundo el directorio de trabajo frente al índice. Un punto indica ausencia de cambio en ese lado. `MM` pertenece a los dos grupos.
+- Diferenciar estado de submódulo, tipo de archivo, permisos y contenido. No recorrer submódulos automáticamente. Si se agrupan directorios sin seguimiento, etiquetar el recuento como entradas o enumerar sus rutas antes de dar un total de archivos.
+- Conservar la representación nativa de la ruta en Rust. Si no es representable como texto sin pérdida, usar un identificador opaco y una etiqueta visual inequívoca. Rechazar acciones que el adaptador no pueda dirigir con exactitud.
+- No interpretar mensajes humanos traducidos como protocolo estable. Conservar códigos de salida según cada comando y consultar el estado si el resultado es ambiguo.
+
+## Reglas de escritura
+
+| Operación | Qué puede cambiar | Verificación |
+| --- | --- | --- |
+| Preparar | Entradas elegidas del índice | El contenido en disco permanece intacto |
+| Retirar | Índice frente a HEAD, o retirar del índice inicial sin borrar en disco | Los cambios quedan disponibles en pendientes |
+| Confirmar | Historial local a partir del índice revisado | Comprobar el commit y los cambios pendientes. No añadir rutas ni usar preparación automática |
+| Descartar pendientes | Rutas concretas del directorio de trabajo frente al índice | Mostrar lo que se perderá y preservar lo preparado |
+| Cambiar de rama | HEAD, índice y archivos afectados | Respetar bloqueos, cambios locales y ocupación en otros worktrees |
+| Integrar | Referencias, índice, archivos y posible estado de operación | Detectar conflictos y mostrar los pasos disponibles |
+| Publicar | Referencia remota seleccionada y seguimiento solicitado | Comprobar el resultado remoto antes de declarar éxito |
+
+Durante merge, rebase, cherry-pick o revert, consultar la operación en curso y sus acciones válidas. No manipular a mano archivos internos, bloqueos ni secuencias de Git. Si hay un bloqueo, mantener el diagnóstico y permitir actualizar.
+
+Para operaciones destructivas, aplicar la [política de confirmación](seguridad.md). Diferenciar archivos sin seguimiento de cambios rastreados. El descarte de un archivo rastreado nunca debe limpiar directorios completos. En un reset indicar por separado el efecto sobre referencia, índice y archivos. En una reescritura remota, si llega a admitirse, exigir la referencia y el valor remoto esperado revisado por el usuario. Ver [git push](https://git-scm.com/docs/git-push).
+
+## Finalización y cancelación
+
+Separar lecturas cancelables de escrituras con efectos parciales. Consumir salida y errores sin bloquear el subproceso, imponer límites y recoger su estado al terminar. Cerrar el panel de progreso no equivale a cancelar. Tras un fallo, interrupción o cancelación, comprobar de nuevo referencias, índice y operación activa antes de ofrecer continuar. No ejecutar una restauración automática para simular atomicidad.

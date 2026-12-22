@@ -1,0 +1,49 @@
+# Flujos y casos límite
+
+[Guía principal](../../agents-instructions.md) · [Interfaz](../diseno/interfaz.md) · [Seguridad](../arquitectura/seguridad.md)
+
+## Abrir y actualizar
+
+1. Elegir una carpeta. Verificar acceso y confianza antes de ejecutar Git sobre ella. Si el repositorio contenedor está por encima de la carpeta elegida, mostrar la raíz real y pedir que se valide el alcance.
+2. Mostrar en cuanto estén disponibles el nombre, la rama y la operación en curso. Cargar estado e historial por separado. Una consulta fallida no debe ocultar la otra.
+3. Al recuperar el foco, agrupar los cambios detectados y actualizar lo afectado. Ofrecer «Actualizar» en cualquier estado recuperable.
+4. Al cambiar de repositorio, separar selecciones y borradores por directorio de trabajo. Si hay una escritura activa, mantener su progreso asociado al repositorio original.
+
+| Situación | Respuesta visible |
+| --- | --- |
+| Carpeta sin Git | Permitir elegir otra o iniciar el flujo explícito de inicialización |
+| Repositorio sin commits | Identificar la rama inicial y explicar cómo crear el primer commit |
+| Directorio limpio | Mostrar «Sin cambios locales» y ofrecer el historial |
+| HEAD separado | Mostrar el identificador y ofrecer crear una rama para conservar el trabajo |
+| Estado sin actualizar | Marcar la última lectura y desactivar acciones que dependan de datos vencidos |
+| Operación interrumpida | Identificar el tipo y ofrecer solo acciones compatibles con el estado real |
+
+## Preparar y confirmar
+
+Supongamos que `notas.md` contiene «A» en el último commit, «B» en el índice y «C» en disco. La vista de preparados muestra A → B. La de pendientes muestra B → C. El archivo aparece en ambos grupos y el contador global de rutas únicas cuenta una.
+
+1. Revisar por separado los dos cambios. «Preparar archivo» añade todo el cambio pendiente al índice. «Retirar de preparados» modifica el índice y conserva el archivo en disco.
+2. Al confirmar lo ya preparado, mostrar el número de archivos del índice y la rama de destino. Para este ejemplo, el commit debe guardar B y dejar C en disco como cambio pendiente.
+3. Si falta identidad, ofrecer completar la configuración local con alcance visible. Si el índice está vacío o hay conflictos sin resolver, explicar el bloqueo. Reservar los commits vacíos intencionales para una opción avanzada.
+4. Conservar el mensaje si falla la firma o un hook. Leer de nuevo el estado porque el proceso pudo modificar archivos. Tras el éxito, mostrar el identificador resultante y actualizar historial e índice.
+
+**Protección de versiones intermedias.** En este ejemplo, tanto preparar todo C como retirar B pueden hacer que B deje de estar accesible desde el índice. Si hay cambios en ambos lados, mostrar la versión que se sustituirá y permitir revisar los dos diffs antes de confirmar la sustitución. Conservar el archivo en disco por sí solo no garantiza que se conserve esa versión intermedia.
+
+## Cambiar de rama
+
+Mostrar rama actual, destino y cambios locales. Dejar que Git determine si el cambio es viable. Si hay archivos que serían sobrescritos, mantener la rama y ofrecer revisar, guardar temporalmente o confirmar. No ejecutar un stash automático. Si otra copia de trabajo tiene ocupada la rama, indicar dónde se usa y permitir abrirla.
+
+## Sincronizar
+
+- **Obtener (fetch).** Identificar el remoto y actualizar referencias de seguimiento. Mostrar la fecha de la última consulta. La divergencia se calcula frente a los datos locales conocidos.
+- **Integrar.** Mostrar origen, destino y estrategia. Si el destino puede avanzar directamente, ofrecer ese recorrido. En divergencia, mostrar los commits de ambos lados antes de elegir merge o rebase cuando estén disponibles.
+- **Publicar (push).** Mostrar remoto, referencia de destino y commits salientes. Si falta seguimiento, pedir un destino. Si se rechaza el envío, ofrecer obtener y comparar. Nunca reintentar automáticamente con fuerza.
+- **Sin conexión.** Mantener la inspección local disponible. Si falta un objeto en un clon parcial, explicar que hace falta descargarlo antes de continuar.
+
+## Resolver o abandonar una operación
+
+Detectar el estado en Git al abrir y después de cada paso. Mostrar archivos pendientes, resultado de cada resolución y acción de continuación. Confirmar el alcance de abortar, especialmente si había cambios locales antes de empezar. Si Git no puede restaurar el estado, explicar qué queda y conservar el acceso al diff. Ver [resolución visual](../diseno/diff.md).
+
+## Recuperar trabajo
+
+Para revertir un commit compartido, explicar que se añadirá otro commit inverso. Para recuperar una referencia perdida, inspeccionar el reflog disponible y proponer una rama nueva en el commit elegido. El reflog puede caducar y no garantiza recuperar cambios sin confirmar. Comunicar los límites antes de descartar datos.

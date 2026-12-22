@@ -1,0 +1,38 @@
+# Comparación de cambios y resolución de conflictos
+
+[Guía principal](../../agents-instructions.md) · [Flujos](../producto/flujos.md) · [Motor Git](../arquitectura/git.md)
+
+## Qué se compara
+
+| Vista | Base | Resultado | Acción contextual |
+| --- | --- | --- | --- |
+| Pendientes | Índice | Directorio de trabajo | Preparar archivo o fragmento |
+| Preparados | HEAD o árbol vacío inicial | Índice | Retirar del índice |
+| Sin seguimiento | Vacío | Archivo local | Revisar contenido permitido y preparar |
+| Commit | Padre elegido o árbol vacío | Commit | Cambiar de padre si hay varios |
+| Comparación | Revisión A | Revisión B | Invertir origen y destino |
+
+Identificar los dos extremos encima del contenido. En un archivo parcialmente preparado mostrar accesos a las dos comparaciones. Un archivo sin seguimiento necesita una vista previa propia, pues la comparación habitual contra el índice puede omitirlo.
+
+## Lectura del diff
+
+- Ofrecer vista unificada y lado a lado. Sincronizar desplazamiento por bloques, alinear números de línea y permitir expandir contexto bajo demanda. Indicar cuando falta el salto de línea final.
+- Usar signos + y −, fondos suaves y resaltado intralínea limitado a cambios visibles. Copiar texto sin números ni adornos. Conservar espacios y tabuladores.
+- Identificar renombres, cambios de modo, enlaces simbólicos y referencias de submódulos. Evitar seguir enlaces al previsualizar. Para binarios, mostrar tipo y tamaño si se conocen. Para archivos grandes, resumir y ofrecer ampliar por tramos.
+- Si se ocultan espacios o se usa otra transformación de lectura, indicar el filtro. Desactivar acciones por fragmento cuando el contenido visible no corresponda al parche aplicable.
+
+## Preparación parcial
+
+1. Seleccionar el bloque en su comparación de origen y mostrar la consecuencia sobre el índice.
+2. Enviar a Rust un identificador de bloque asociado a la versión revisada. Generar y verificar el parche desde los datos originales. Nunca reconstruirlo del HTML ni de líneas truncadas.
+3. Si cambió la base, detener la acción y ofrecer volver a cargar. Tras aplicar, consultar ambos grupos y conservar el foco cerca de la selección anterior.
+4. Si solo se admite la operación por archivo, indicarlo antes de actuar. Nunca ampliar silenciosamente una selección.
+
+## Editor de conflictos
+
+Mostrar versión base cuando exista, ambas versiones identificadas por su procedencia y un resultado editable. En un rebase, nombrar el trabajo que se está reaplicando y la base de destino. Evitar «mío» y «suyo» sin contexto.
+
+- Permitir elegir un lado, combinar o editar por bloque. Distinguir guardar en disco de marcar como resuelto en el índice.
+- Antes de sobrescribir, comprobar que el archivo no cambió externamente. Mostrar marcadores restantes como advertencia y consultar el índice para determinar si el conflicto sigue abierto.
+- Para eliminación frente a modificación, ofrecer conservar o eliminar con vista previa. En binarios, elegir una versión completa. Si el conflicto no es compatible, facilitar resolución externa y actualización.
+- Mostrar cuántos archivos quedan. Habilitar «Continuar» según la operación detectada y su estado. Revisar y confirmar «Abortar» por separado.

@@ -1,0 +1,31 @@
+<script setup lang="ts">
+const paths = {
+  system: "M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM12 18v3M8 21h8",
+  light:
+    "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
+  dark: "M20.8 14.3A9 9 0 0 1 9.7 3.2a9 9 0 1 0 11.1 11.1Z",
+  help: "M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 0 1 19 0ZM9.2 9a2.9 2.9 0 0 1 5.7.7c0 2.1-2.9 2.3-2.9 4.2M12 17h.01",
+  folder:
+    "M3 18V6q0-2 2-2h5l2 2h7q2 0 2 2v2M3 18l2.5-7h17l-2.7 8q-.4 1-1.8 1H5q-2 0-2-2Z",
+  refresh:
+    "M3 11a9 9 0 0 1 15.6-5L21 9m0-6v6h-6M21 13a9 9 0 0 1-15.6 5L3 15m0 6v-6h6",
+  close: "M6 6l12 12m0-12L6 18",
+};
+defineProps<{ name: keyof typeof paths }>();
+</script>
+
+<template>
+  <svg
+    aria-hidden="true"
+    width="18"
+    height="18"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <path :d="paths[name]" />
+  </svg>
+</template>
