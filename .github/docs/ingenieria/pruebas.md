@@ -17,11 +17,22 @@ Las pruebas montan Vue directamente con Vitest y jsdom. Esto evita depender de h
 
 Las [pruebas de inspección](../../../src-tauri/src/repository/tests.rs) construyen repositorios temporales para el estado inicial, los dos lados del índice, rutas literales, binarios sin seguimiento, worktrees, un conflicto real y el corte de página en un merge. Las pruebas de Vue cubren la selección por teclado, la respuesta tardía tras cambiar de repositorio y un error aislado del historial. El [grafo](../../../src/features/history/graph.test.ts) compara el cálculo por páginas con el recorrido completo.
 
-H2 añade pruebas con Git real para inicializar una rama en una carpeta con archivos existentes, recordar recientes por defecto, persistir la identidad global de GitKraft, rechazar una vista previa obsoleta, retirar lo preparado conservando el disco, crear el primer commit, confirmar el índice de B mientras C permanece pendiente y conservar índice e identidad ante el rechazo de un hook. Vue comprueba la configuración global, la confirmación que muestra ambos diffs y que el borrador se mantiene ante un error. El usuario ejecutó `npm run desktop` y confirmó que la aplicación nativa funciona correctamente. Queda pendiente revisar el paquete de escritorio.
+H2 añade pruebas con Git real para inicializar una rama en una carpeta con archivos existentes, recordar recientes por defecto, persistir la identidad global de GitKraft, rechazar una vista previa obsoleta, retirar lo preparado conservando el disco, crear el primer commit, confirmar el índice de B mientras C permanece pendiente y conservar índice e identidad ante el rechazo de un hook. Vue comprueba la configuración global, la confirmación que muestra ambos diffs y que el borrador se mantiene ante un error. El usuario confirmó el recorrido en desarrollo con `npm run desktop`.
 
 El primer filtro de H3 tiene una prueba de Vue para el atajo de búsqueda, coincidencias por autor, ausencia de resultados, aviso de páginas pendientes y retorno al grafo con foco y selección. Se revisó la vista web en Chromium con datos de demostración a 1040 × 700, 800 × 640 y 640 × 650 px. Se comprobaron ambos temas, el resaltado, la navegación por teclado, la consulta sin resultados y el salto al grafo desde la lista y desde un padre. Quedan pendientes la revisión del paquete nativo, la búsqueda completa y las pruebas de colaboración de H3.
 
-La comprobación del paquete de macOS arm64 con Git 2.47.1 pasó por Cmd + O, selección de una subcarpeta, confirmación de la raíz, revisión de preparados y pendientes con teclado, modo lado a lado, selección del segundo padre de un merge y cambio a un repositorio vacío. Se probaron los temas claro y oscuro. Quedan pendientes el recorrido asistido completo, la ventana estrecha y las plataformas adicionales.
+La comprobación del paquete de H1 en macOS arm64 con Git 2.47.1 pasó por Cmd + O, selección de una subcarpeta, confirmación de la raíz, revisión de preparados y pendientes con teclado, modo lado a lado, selección del segundo padre de un merge y cambio a un repositorio vacío. Se probaron los temas claro y oscuro. La ventana estrecha se comprobó después en H2. Quedan pendientes el recorrido asistido completo y las plataformas adicionales.
+
+### Paquete de escritorio de H2
+
+El 22 de diciembre de 2026 se generó `GitKraft.app` 0.1.0 desde la revisión `897dec8` con `npm run bundle -- --bundles app`. El paquete pesó 8,03 MiB, abrió en macOS 27.2.1 arm64 y detectó Git 2.47.1. Para probar escrituras se generó un segundo paquete de la misma revisión con un identificador de aplicación distinto y preferencias propias.
+
+- Se inicializó `main` en una carpeta temporal con espacios y Unicode. Se conservó el archivo existente, se aplicó la identidad de prueba y el repositorio se pudo reabrir desde recientes tras confirmar la confianza.
+- Se creó el primer commit con Cmd + Intro. Git confirmó que el commit contenía `A` y que `B` seguía en disco como cambio pendiente. Se probó también retirar `B` del índice y volver a prepararlo.
+- Un hook `pre-commit` rechazó el siguiente commit. La interfaz mantuvo el borrador y mostró el error. Git confirmó que HEAD permaneció en el primer commit y que `B` seguía en el índice y en disco.
+- Se revisaron los temas claro y oscuro, Tab y Mayús + Tab, el foco al salir de Configuración y el foco al volver del detalle al grafo con la ventana de 400 px de ancho.
+
+La prueba fue local. El ejecutable tenía una firma ad hoc del enlazador y `codesign --verify --strict` no validó el paquete completo porque sus recursos no estaban sellados. La firma de distribución y la notarización quedan pendientes.
 
 ## Repositorios de prueba
 
