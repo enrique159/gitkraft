@@ -29,6 +29,16 @@ El compositor ocupa el ancho de la columna hasta sus bordes. Su control lo contr
 
 En escritorio, la barra del repositorio muestra la rama actual junto al nombre del repositorio. El botón abre un selector con las ramas locales, un filtro por nombre y un resumen del último commit de cada rama. La rama actual aparece primero y el resto se ordena por fecha del commit. Las flechas recorren el listado, Intro selecciona y Esc devuelve el foco al botón.
 
+## Vista de colaboración
+
+Colaboración se abre desde la navegación del repositorio junto a Cambios e Historial. Ocupa el espacio de la colección y del inspector, con la navegación y la barra del repositorio visibles. La comparación y la revisión de operaciones se abren sobre la vista.
+
+El título y las pestañas permanecen visibles al desplazar el contenido. Cada pestaña combina icono y texto. Una línea bajo la pestaña activa distingue la selección del contorno de foco. Las flechas izquierda y derecha cambian de pestaña, Inicio y Fin llevan a los extremos y Tab permite continuar al formulario. Cambiar de pestaña conserva los borradores sin volver a consultar Git.
+
+En **Ramas**, separar la selección local, la creación o el cambio de nombre y el seguimiento remoto. En **Etiquetas**, agrupar la etiqueta seleccionada con su remoto de publicación y separar la creación de una etiqueta nueva. En **Remotos y sincronización**, distinguir configuración, sincronización y publicación. Usar columnas cuando haya espacio para los grupos de campos. En ventanas estrechas, apilar los campos y abreviar la última pestaña a «Remotos».
+
+Consultar Git al entrar en Colaboración. Si falla la consulta, mostrar el error y «Reintentar» y retirar las acciones que dependen de esa información.
+
 ## Jerarquía y acabado
 
 - Reservar el contraste más alto para la selección, el código y la acción principal del panel. Evitar que una acción remota compita con «Confirmar» mientras se revisa el índice.

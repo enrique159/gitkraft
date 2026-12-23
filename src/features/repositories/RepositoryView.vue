@@ -15,7 +15,7 @@ import {
   type Repository,
 } from "../../shared/ipc/repository";
 import BranchPicker from "./BranchPicker.vue";
-import CollaborationDialog from "./CollaborationDialog.vue";
+import CollaborationView from "./CollaborationView.vue";
 import RevisionComparison from "./RevisionComparison.vue";
 import AppIcon from "../../shared/ui/AppIcon.vue";
 import HistoryList from "../history/HistoryList.vue";
@@ -76,7 +76,8 @@ const {
   preview,
 } = useInspection(props.repository.id, () => props.opening);
 const inspector = ref<HTMLElement>();
-const collaborationDialog = ref<InstanceType<typeof CollaborationDialog>>();
+const collaborationView = ref<InstanceType<typeof CollaborationView>>();
+const collaborationVisited = ref(false);
 const revisionComparison = ref<InstanceType<typeof RevisionComparison>>();
 const historyList = ref<InstanceType<typeof HistoryList>>();
 const historySearchInput = ref<HTMLInputElement>();
@@ -197,6 +198,12 @@ const searchResults = computed(() => {
 const mobileDetail = ref(false);
 const changesButton = ref<HTMLButtonElement>();
 const historyButton = ref<HTMLButtonElement>();
+const collaborationButton = ref<HTMLButtonElement>();
+const navigationButtons = {
+  changes: changesButton,
+  history: historyButton,
+  collaboration: collaborationButton,
+};
 const branch = computed(
   () =>
     status.value?.branch ??
@@ -292,10 +299,13 @@ function chooseCommit(id: string) {
 }
 function switchView(next: typeof view.value) {
   mobileDetail.value = false;
+  if (next === "collaboration") collaborationVisited.value = true;
   view.value = next;
-  void nextTick(() =>
-    (next === "changes" ? changesButton.value : historyButton.value)?.focus(),
-  );
+  void nextTick(() => navigationButtons[next].value?.focus());
+}
+function refreshRepository(branchChanged = false) {
+  refresh();
+  void collaborationView.value?.load(branchChanged);
 }
 async function copy(value: string) {
   try {
@@ -410,7 +420,7 @@ function commitShortcut(event: KeyboardEvent) {
           :branch="branch"
           :changed-files="status?.files.length ?? 0"
           :disabled="opening || mutationBusy || createBusy"
-          @refreshed="refresh"
+          @refreshed="refreshRepository(true)"
         />
       </div>
       <div class="repo-actions">
@@ -430,7 +440,7 @@ function commitShortcut(event: KeyboardEvent) {
           data-tooltip="Actualizar repositorio"
           title="Actualizar repositorio"
           :aria-disabled="statusBusy && historyBusy"
-          @click="refresh"
+          @click="refreshRepository()"
         >
           <AppIcon name="refresh" />
         </button>
@@ -452,6 +462,7 @@ function commitShortcut(event: KeyboardEvent) {
       <nav aria-label="Vistas del repositorio" class="repo-nav">
         <button
           ref="changesButton"
+          aria-controls="changes-view"
           :aria-current="view === 'changes' ? 'page' : undefined"
           @click="switchView('changes')"
         >
@@ -465,17 +476,27 @@ function commitShortcut(event: KeyboardEvent) {
         </button>
         <button
           ref="historyButton"
+          aria-controls="history-view"
           :aria-current="view === 'history' ? 'page' : undefined"
           @click="switchView('history')"
         >
           <AppIcon name="branch" /> Historial
         </button>
-        <button v-if="desktop" @click="collaborationDialog?.show()">
-          <AppIcon name="branch" /> Colaboración
+        <button
+          v-if="desktop"
+          ref="collaborationButton"
+          :aria-controls="
+            collaborationVisited ? 'collaboration-view' : undefined
+          "
+          :aria-current="view === 'collaboration' ? 'page' : undefined"
+          @click="switchView('collaboration')"
+        >
+          <AppIcon name="collaboration" /> Colaboración
         </button>
       </nav>
       <section
         v-show="view === 'changes'"
+        id="changes-view"
         class="collection"
         aria-labelledby="changes-title"
       >
@@ -657,6 +678,7 @@ function commitShortcut(event: KeyboardEvent) {
       </section>
       <section
         v-show="view === 'history'"
+        id="history-view"
         class="collection"
         aria-labelledby="history-title"
       >
@@ -809,6 +831,7 @@ function commitShortcut(event: KeyboardEvent) {
         </div>
       </section>
       <section
+        v-show="view !== 'collaboration'"
         ref="inspector"
         class="inspector"
         tabindex="-1"
@@ -991,6 +1014,19 @@ function commitShortcut(event: KeyboardEvent) {
           No se pudo copiar al portapapeles.
         </p>
       </section>
+      <CollaborationView
+        v-if="desktop && collaborationVisited"
+        v-show="view === 'collaboration'"
+        id="collaboration-view"
+        ref="collaborationView"
+        class="collaboration-content"
+        :active="view === 'collaboration'"
+        :repo-id="repository.id"
+        :repo-name="repository.name"
+        :report-progress="reportProgress"
+        @refreshed="refresh"
+        @compare="(base, target) => revisionComparison?.show(base, target)"
+      />
     </div>
     <dialog
       ref="replaceDialog"
@@ -1026,15 +1062,6 @@ function commitShortcut(event: KeyboardEvent) {
         </button>
       </div>
     </dialog>
-    <CollaborationDialog
-      v-if="desktop"
-      ref="collaborationDialog"
-      :repo-id="repository.id"
-      :repo-name="repository.name"
-      @refreshed="refresh"
-      :report-progress="reportProgress"
-      @compare="(base, target) => revisionComparison?.show(base, target)"
-    />
     <RevisionComparison
       v-if="desktop"
       ref="revisionComparison"
@@ -1129,7 +1156,10 @@ function commitShortcut(event: KeyboardEvent) {
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(116px, 15%) minmax(245px, 39%) minmax(0, 1fr);
+  grid-template-columns: minmax(142px, 15%) minmax(245px, 39%) minmax(0, 1fr);
+}
+.collaboration-content {
+  grid-column: 2 / -1;
 }
 .repo-nav {
   display: flex;
@@ -1555,6 +1585,9 @@ time {
   .workbench {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
+  }
+  .collaboration-content {
+    grid-column: 1;
   }
   .repo-nav {
     flex-direction: row;

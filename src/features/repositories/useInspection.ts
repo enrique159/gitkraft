@@ -47,7 +47,7 @@ export const endpoints: Record<LocalSide, [string, string]> = {
 };
 
 export function useInspection(repoId: string, isOpening: () => boolean) {
-  const view = ref<"changes" | "history">("changes");
+  const view = ref<"changes" | "history" | "collaboration">("changes");
   const status = shallowRef<Status>();
   const statusBusy = ref(false);
   const statusError = ref("");

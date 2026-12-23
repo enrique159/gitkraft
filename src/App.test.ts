@@ -206,7 +206,7 @@ describe("Welcome view", () => {
   });
 });
 
-describe("Quick branch picker", () => {
+describe("Quick branch picker and collaboration", () => {
   const rows = [demoHistory.rows[0]!, demoHistory.rows[1]!] as const;
   const refs = rows.map((row, index) => ({
     name: `refs/heads/${index ? "filtros" : "main"}`,
@@ -231,6 +231,204 @@ describe("Quick branch picker", () => {
       timestamp: null,
     })),
   };
+
+  async function openCollaboration(
+    load: () => unknown,
+    respond: (command: string) => unknown = () => fixtures.success,
+  ) {
+    ipc.mockImplementation(async (command) => {
+      if (command === "get_app_settings") return defaultSettings;
+      if (command === "open_repository") return demoRepository;
+      if (command === "get_status") return demoStatus;
+      if (command === "list_commits") return demoHistory;
+      if (command === "collaboration_state") return load();
+      return respond(command);
+    });
+    app = mountApp();
+    get(".primary").click();
+    await flushPromises();
+    expect(ipc).not.toHaveBeenCalledWith(
+      "collaboration_state",
+      expect.anything(),
+    );
+    const trigger = get(".repo-nav button:nth-child(3)");
+    trigger.click();
+    await nextTick();
+    return trigger;
+  }
+
+  it("opens collaboration in the workbench and preserves the draft during navigation", async () => {
+    const trigger = await openCollaboration(() => inventory);
+    await flushPromises();
+    expect(trigger.getAttribute("aria-current")).toBe("page");
+    expect(document.activeElement).toBe(trigger);
+    expect(get(".workbench > #collaboration-view").tagName).toBe("SECTION");
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    for (const hidden of ["#changes-view", "#history-view", ".inspector"]) {
+      expect(get(hidden).style.display).toBe("none");
+    }
+    const selected = () => get('[role="tab"][aria-selected="true"]');
+    expect(selected().textContent).toContain("Ramas");
+    const draft = get<HTMLInputElement>("[role=tabpanel] input");
+    draft.value = "mi-rama";
+    draft.dispatchEvent(new Event("input", { bubbles: true }));
+    for (const [key, id] of [
+      ["ArrowRight", "tab-tags"],
+      ["End", "tab-remotes"],
+      ["ArrowRight", "tab-branches"],
+      ["ArrowLeft", "tab-remotes"],
+      ["Home", "tab-branches"],
+    ] as const) {
+      selected().dispatchEvent(new KeyboardEvent("keydown", { key }));
+      await nextTick();
+      expect(selected().id).toBe(id);
+      expect(document.activeElement).toBe(selected());
+      expect(get("[role=tabpanel]").getAttribute("aria-labelledby")).toBe(id);
+      expect(
+        document.querySelectorAll('[role=tab][tabindex="0"]'),
+      ).toHaveLength(1);
+    }
+    expect(get<HTMLInputElement>("[role=tabpanel] input").value).toBe(
+      "mi-rama",
+    );
+    expect(
+      ipc.mock.calls.filter(([cmd]) => cmd === "collaboration_state"),
+    ).toHaveLength(1);
+    const history = get('[aria-controls="history-view"]');
+    history.click();
+    await nextTick();
+    expect(history.getAttribute("aria-current")).toBe("page");
+    expect(get("#history-view").style.display).not.toBe("none");
+    expect(get("#collaboration-view").style.display).toBe("none");
+    trigger.click();
+    await flushPromises();
+    expect(get<HTMLInputElement>("[role=tabpanel] input").value).toBe(
+      "mi-rama",
+    );
+    expect(ipc).not.toHaveBeenCalledWith(
+      "update_collaboration",
+      expect.anything(),
+    );
+  });
+
+  it("hides stale actions after a failed reentry and handles an empty retry", async () => {
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce(inventory)
+      .mockRejectedValueOnce("GIT_TIMEOUT")
+      .mockResolvedValue({
+        ...inventory,
+        head: null,
+        refs: [],
+        branchTips: [],
+      });
+    const trigger = await openCollaboration(load);
+    await flushPromises();
+    expect(get("[role=tabpanel] select").textContent).toContain("main");
+    get('[aria-controls="changes-view"]').click();
+    await nextTick();
+    trigger.click();
+    await nextTick();
+    expect(get("#collaboration-view [role=status]").textContent).toContain(
+      "Consultando Git",
+    );
+    await flushPromises();
+    expect(get("#collaboration-view [role=alert]").textContent).toContain(
+      "tardó demasiado",
+    );
+    expect(document.querySelector("[role=tabpanel] fieldset")).toBeNull();
+    get("[role=tabpanel] button").click();
+    await flushPromises();
+    expect(
+      document.querySelector("#collaboration-view [role=alert]"),
+    ).toBeNull();
+    expect(
+      get<HTMLSelectElement>("[role=tabpanel] select:disabled")
+        .selectedOptions[0]?.textContent,
+    ).toContain("Sin ramas locales");
+    expect(get("[role=tabpanel] .primary").matches(":disabled")).toBe(true);
+    get("#tab-tags").click();
+    await nextTick();
+    expect(get("[role=tabpanel]").textContent).toContain(
+      "Sin etiquetas locales",
+    );
+    expect(get("[role=tabpanel]").textContent).toContain("Sin remotos");
+  });
+
+  it("opens a revision comparison in place and ignores a preview after leaving collaboration", async () => {
+    const tracking = "refs/remotes/origin/main";
+    let finishPreview: (result: unknown) => void = () => {};
+    const trigger = await openCollaboration(
+      () => ({
+        ...inventory,
+        refs: [
+          { ...refs[0], upstream: tracking },
+          refs[1],
+          { ...refs[1], name: tracking },
+        ],
+        remotes: [
+          {
+            name: "origin",
+            fetchUrl: "https://example.invalid/proyecto",
+            pushUrl: "https://example.invalid/proyecto",
+            lastFetch: null,
+          },
+        ],
+      }),
+      (command) => {
+        if (command === "preview_exchange") {
+          return new Promise((resolve) => {
+            finishPreview = resolve;
+          });
+        }
+        if (command === "compare_revisions") {
+          return {
+            version: "comparison",
+            base: refs[1]!.id,
+            target: refs[0]!.id,
+            files: [],
+          };
+        }
+        return fixtures.success;
+      },
+    );
+    await flushPromises();
+    get("#tab-remotes").click();
+    await nextTick();
+    const action = (label: string) =>
+      Array.from(
+        document.querySelectorAll<HTMLButtonElement>(
+          "#collaboration-panel button",
+        ),
+      ).find((button) => button.textContent?.trim() === label)!;
+    action("Comparar con seguimiento").click();
+    await flushPromises();
+    expect(get(".revision-dialog[open]").textContent).toContain(
+      "Las revisiones tienen el mismo contenido.",
+    );
+    expect(get("#collaboration-view").style.display).not.toBe("none");
+    expect(trigger.getAttribute("aria-current")).toBe("page");
+    get(".revision-dialog .collaboration-heading button").click();
+    action("Ver commits de ambos lados").click();
+    await nextTick();
+    expect(ipc).toHaveBeenCalledWith("preview_exchange", expect.anything());
+    get('[aria-controls="history-view"]').click();
+    await nextTick();
+    trigger.click();
+    await nextTick();
+    finishPreview({
+      remoteKnown: true,
+      outgoing: [],
+      incoming: [],
+      truncated: false,
+    });
+    await flushPromises();
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(trigger.getAttribute("aria-current")).toBe("page");
+    expect(action("Ver commits de ambos lados").matches(":disabled")).toBe(
+      false,
+    );
+  });
 
   it("loads on demand, filters local tips and refreshes after a rejected and then successful switch", async () => {
     let attempts = 0;
@@ -618,7 +816,7 @@ describe("Repository inspection", () => {
     expect(get(".collection-body").textContent).toContain(
       "Sin cambios locales",
     );
-    get(".repo-nav button:last-child").click();
+    get('[aria-controls="history-view"]').click();
     await nextTick();
     expect(
       get('[aria-labelledby="history-title"] [role="alert"]').textContent,
