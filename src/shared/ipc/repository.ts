@@ -70,6 +70,10 @@ export interface Diff {
   truncated: boolean;
   canExpand: boolean;
   revision: string | null;
+  exact: boolean;
+  nextOffset: number | null;
+  offset: number;
+  hunks: { id: string; start: number; end: number }[];
 }
 export interface Identity {
   name: string | null;
@@ -95,6 +99,66 @@ export interface DiffRequest {
   version: string;
   fileId: number;
   blocks: number;
+  offset?: number;
+}
+export type HunkAction = "stage" | "unstage" | "discard";
+export type OperationAction =
+  | { kind: "saveStash"; message: string; includeUntracked: boolean }
+  | {
+      kind: "applyStash";
+      version: string;
+      position: number;
+      restoreIndex: boolean;
+    }
+  | { kind: "dropStash"; version: string; position: number }
+  | { kind: "merge" | "rebase"; source: string; id: string }
+  | { kind: "cherryPick" | "revert"; id: string; parent: string | null }
+  | { kind: "amend"; message: string | null; includeIndex: boolean }
+  | { kind: "continue" | "abort" };
+export interface OperationSection {
+  title: string;
+  content: string;
+  truncated: boolean;
+}
+export interface OperationPreview {
+  token: string;
+  branch: string | null;
+  head: string | null;
+  operation: string | null;
+  target: string | null;
+  published: boolean;
+  paths: string[];
+  excluded: string[];
+  sections: OperationSection[];
+  incoming: { id: string; subject: string }[];
+  outgoing: { id: string; subject: string }[];
+  more: boolean;
+}
+export interface StashEntry {
+  id: string;
+  subject: string;
+}
+export interface StashList {
+  version: string;
+  entries: StashEntry[];
+  truncated: boolean;
+}
+export interface ConflictSide {
+  mode: string;
+  objectId: string;
+  content: string;
+  binary: boolean;
+}
+export interface ConflictView {
+  version: string;
+  fileId: number;
+  path: string;
+  kind: "text" | "binary";
+  base: ConflictSide | null;
+  ours: ConflictSide | null;
+  theirs: ConflictSide | null;
+  result: string;
+  resultRevision: string;
 }
 
 const errors = {
@@ -141,6 +205,13 @@ const errors = {
     "Elige una carpeta vacía fuera de otros repositorios.",
   INVALID_REQUEST:
     "La solicitud no es válida. Actualiza el repositorio e inténtalo otra vez.",
+  LOCAL_CHANGES:
+    "Guarda los cambios locales en un commit o stash antes de integrar ramas o aplicar commits.",
+  PAUSED:
+    "La operación quedó interrumpida. Revisa y resuelve los conflictos antes de continuar.",
+  NO_CHANGES: "La operación no produciría cambios.",
+  COLLISION:
+    "La operación sobrescribiría un archivo local. Revisa el destino y guarda ese archivo antes de continuar.",
 } as const;
 
 export function repositoryError(
@@ -228,6 +299,10 @@ const diff = shape({
   truncated: boolean,
   canExpand: boolean,
   revision: nullable(string),
+  exact: boolean,
+  nextOffset: nullable(integer),
+  offset: integer,
+  hunks: array(shape({ id: string, start: integer, end: integer })),
 });
 const identityShape = shape({
   name: nullable(string),
@@ -362,6 +437,142 @@ export async function unstageFiles(
         request: { repoId, expectedVersion, files },
       })
     : demoStatus;
+}
+export async function discardWorktreeChange(
+  repoId: string,
+  expectedVersion: string,
+  fileId: number,
+  revision: string,
+): Promise<Status> {
+  return isTauri()
+    ? read("discard_worktree_change", status, {
+        request: { repoId, expectedVersion, fileId, revision },
+      })
+    : demoStatus;
+}
+export async function applyHunk(
+  repoId: string,
+  hunkId: string,
+  action: HunkAction,
+): Promise<Status> {
+  return isTauri()
+    ? read("apply_hunk", status, { repoId, hunkId, action })
+    : demoStatus;
+}
+const sectionShape = shape({
+  title: string,
+  content: string,
+  truncated: boolean,
+});
+const operationPreview = shape({
+  token: string,
+  branch: nullable(string),
+  head: nullable(string),
+  operation: nullable(string),
+  target: nullable(string),
+  published: boolean,
+  paths: array(string),
+  excluded: array(string),
+  sections: array(sectionShape),
+  incoming: array(shape({ id: string, subject: string })),
+  outgoing: array(shape({ id: string, subject: string })),
+  more: boolean,
+});
+export function reviewOperation(
+  repoId: string,
+  expectedVersion: string,
+  action: OperationAction,
+): Promise<OperationPreview> {
+  return read("review_operation", operationPreview, {
+    repoId,
+    expectedVersion,
+    action,
+  });
+}
+export async function executeOperation(
+  repoId: string,
+  token: string,
+): Promise<Status> {
+  return isTauri()
+    ? read("execute_operation", status, { repoId, token })
+    : demoStatus;
+}
+const stashEntry = shape({ id: string, subject: string });
+const stashList = shape({
+  version: string,
+  entries: array(stashEntry),
+  truncated: boolean,
+});
+export async function listStashes(repoId: string): Promise<StashList> {
+  return isTauri()
+    ? read("list_stashes", stashList, { repoId })
+    : { version: "demo", entries: [], truncated: false };
+}
+export function getStash(
+  repoId: string,
+  version: string,
+  position: number,
+): Promise<OperationSection[]> {
+  return isTauri()
+    ? read("get_stash", array(sectionShape), { repoId, version, position })
+    : Promise.resolve([]);
+}
+const conflictSide = shape({
+  mode: string,
+  objectId: string,
+  content: string,
+  binary: boolean,
+});
+const conflictView = shape({
+  version: string,
+  fileId: integer,
+  path: string,
+  kind: (value) => value === "text" || value === "binary",
+  base: nullable(conflictSide),
+  ours: nullable(conflictSide),
+  theirs: nullable(conflictSide),
+  result: string,
+  resultRevision: string,
+});
+export function getConflict(
+  repoId: string,
+  version: string,
+  fileId: number,
+): Promise<ConflictView> {
+  return read("get_conflict", conflictView, { repoId, version, fileId });
+}
+export function saveResolution(
+  repoId: string,
+  expectedVersion: string,
+  fileId: number,
+  expectedRevision: string,
+  content: string,
+): Promise<Status> {
+  return read("save_resolution", status, {
+    request: { repoId, expectedVersion, fileId, expectedRevision, content },
+  });
+}
+export function chooseConflictSide(
+  repoId: string,
+  expectedVersion: string,
+  fileId: number,
+  expectedRevision: string,
+  side: "ours" | "theirs",
+): Promise<Status> {
+  return read("choose_conflict_side", status, {
+    request: { repoId, expectedVersion, fileId, expectedRevision, side },
+  });
+}
+export function markResolved(
+  repoId: string,
+  expectedVersion: string,
+  fileId: number,
+  expectedRevision: string,
+  deleted = false,
+): Promise<Status> {
+  return read("mark_resolved", status, {
+    request: { repoId, expectedVersion, fileId, expectedRevision, deleted },
+  });
 }
 export async function createCommit(
   repoId: string,

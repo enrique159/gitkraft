@@ -116,6 +116,10 @@ export function demoDiff(request: DiffRequest): Diff {
     kind: preview ? "untracked" : "patch",
     truncated: false,
     canExpand: false,
+    exact: true,
+    nextOffset: null,
+    offset: 0,
+    hunks: [],
     revision: preview
       ? "demo-revision"
       : request.side === "worktree"

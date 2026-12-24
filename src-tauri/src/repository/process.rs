@@ -61,12 +61,34 @@ impl Git {
         limit: usize,
         pin_worktree: bool,
     ) -> Result<Output, Error> {
+        self.window(root, args, limit, pin_worktree, 0).await
+    }
+
+    pub async fn window<S: AsRef<OsStr>>(
+        &self,
+        root: &Path,
+        args: &[S],
+        limit: usize,
+        pin_worktree: bool,
+        skip: u64,
+    ) -> Result<Output, Error> {
         let closed = std::pin::pin!(self.closed.acquire());
         let read = std::pin::pin!(async {
             let _permit = self.slots.acquire().await.map_err(|_| Error::Cancelled)?;
             timeout(
                 Duration::from_secs(10),
-                run(root, args, limit, pin_worktree, None, false),
+                run(
+                    root,
+                    args,
+                    RunConfig {
+                        limit,
+                        pin_worktree,
+                        input: None,
+                        remote: false,
+                        literal_pathspecs: true,
+                        skip,
+                    },
+                ),
             )
             .await
             .map_err(|_| Error::GitTimeout)?
@@ -91,7 +113,75 @@ impl Git {
         let _permit = self.slots.acquire().await.map_err(|_| Error::Cancelled)?;
         timeout(
             Duration::from_secs(300),
-            run(root, args, 64 * 1024, pin_worktree, Some(&[]), true),
+            run(
+                root,
+                args,
+                RunConfig {
+                    limit: 64 * 1024,
+                    pin_worktree,
+                    input: Some(&[]),
+                    remote: true,
+                    literal_pathspecs: true,
+                    skip: 0,
+                },
+            ),
+        )
+        .await
+        .map_err(|_| Error::GitTimeout)?
+    }
+
+    // A confirmed write remains bound to its original worktree when the view closes.
+    pub async fn write<S: AsRef<OsStr>>(
+        &self,
+        root: &Path,
+        args: &[S],
+        input: &[u8],
+    ) -> Result<Output, Error> {
+        let _permit = self.slots.acquire().await.map_err(|_| Error::Cancelled)?;
+        timeout(
+            Duration::from_secs(300),
+            run(
+                root,
+                args,
+                RunConfig {
+                    limit: 65536,
+                    pin_worktree: true,
+                    input: Some(input),
+                    remote: false,
+                    literal_pathspecs: true,
+                    skip: 0,
+                },
+            ),
+        )
+        .await
+        .map_err(|_| Error::GitTimeout)?
+    }
+
+    // Operation commands use validated refs and no user supplied pathspecs.
+    // Git's stash implementation invokes clean internally with `.`; the global
+    // literal-pathspecs option would turn that into a literal dot and leave
+    // included untracked files in the worktree.
+    pub async fn write_operation<S: AsRef<OsStr>>(
+        &self,
+        root: &Path,
+        args: &[S],
+        input: &[u8],
+    ) -> Result<Output, Error> {
+        let _permit = self.slots.acquire().await.map_err(|_| Error::Cancelled)?;
+        timeout(
+            Duration::from_secs(300),
+            run(
+                root,
+                args,
+                RunConfig {
+                    limit: 65536,
+                    pin_worktree: true,
+                    input: Some(input),
+                    remote: false,
+                    literal_pathspecs: false,
+                    skip: 0,
+                },
+            ),
         )
         .await
         .map_err(|_| Error::GitTimeout)?
@@ -110,7 +200,18 @@ impl Git {
             let _permit = self.slots.acquire().await.map_err(|_| Error::Cancelled)?;
             timeout(
                 Duration::from_secs(10),
-                run(root, args, limit, pin_worktree, Some(input), false),
+                run(
+                    root,
+                    args,
+                    RunConfig {
+                        limit,
+                        pin_worktree,
+                        input: Some(input),
+                        remote: false,
+                        literal_pathspecs: true,
+                        skip: 0,
+                    },
+                ),
             )
             .await
             .map_err(|_| Error::GitTimeout)?
@@ -127,14 +228,28 @@ impl Git {
     }
 }
 
+struct RunConfig<'a> {
+    limit: usize,
+    pin_worktree: bool,
+    input: Option<&'a [u8]>,
+    remote: bool,
+    literal_pathspecs: bool,
+    skip: u64,
+}
+
 async fn run<S: AsRef<OsStr>>(
     root: &Path,
     args: &[S],
-    limit: usize,
-    pin_worktree: bool,
-    input: Option<&[u8]>,
-    remote: bool,
+    config: RunConfig<'_>,
 ) -> Result<Output, Error> {
+    let RunConfig {
+        limit,
+        pin_worktree,
+        input,
+        remote,
+        literal_pathspecs,
+        skip,
+    } = config;
     let path = git::executable().ok_or(Error::GitUnavailable)?;
     let mut command = Command::new(path);
     #[cfg(windows)]
@@ -167,23 +282,23 @@ async fn run<S: AsRef<OsStr>>(
                 "http.sslVerify=true",
             ]);
     }
-    let mut child = command
+    command
         .current_dir(root)
         .env("LC_ALL", "C")
+        .env("GIT_EDITOR", ":")
+        .env("GIT_SEQUENCE_EDITOR", ":")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env(
             "GIT_ALLOW_PROTOCOL",
             if remote { "https:ssh:file" } else { "" },
         )
-        .args([
-            "--no-pager",
-            "--no-optional-locks",
-            "--no-replace-objects",
-            "--literal-pathspecs",
-            "-c",
-            "core.fsmonitor=false",
-        ])
+        .args(["--no-pager", "--no-optional-locks", "--no-replace-objects"]);
+    if literal_pathspecs {
+        command.arg("--literal-pathspecs");
+    }
+    let mut child = command
+        .args(["-c", "core.fsmonitor=false"])
         .args(args)
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -278,6 +393,15 @@ async fn run<S: AsRef<OsStr>>(
         total = stdout_result?;
         stderr = error_task.await.map_err(|_| Error::GitFailed)??;
     } else {
+        let mut stdout = stdout;
+        if skip > 0 {
+            let skipped = tokio::io::copy(&mut (&mut stdout).take(skip), &mut tokio::io::sink())
+                .await
+                .map_err(|_| Error::GitFailed)?;
+            if skipped != skip {
+                return Err(Error::StateChanged);
+            }
+        }
         stdout
             .take(limit as u64 + 1)
             .read_to_end(&mut bytes)

@@ -26,15 +26,21 @@ H1 ofrece los modos unificado y lado a lado para parches de texto, numeración d
 ## Preparación parcial
 
 1. Seleccionar el bloque en su comparación de origen y mostrar la consecuencia sobre el índice.
-2. Enviar a Rust un identificador de bloque asociado a la versión revisada. Generar y verificar el parche desde los datos originales. Nunca reconstruirlo del HTML ni de líneas truncadas.
+2. Enviar a Rust un identificador de bloque asociado a la versión revisada. Generar y verificar el parche desde los datos originales. Nunca reconstruirlo del HTML ni de líneas truncadas. H4 ofrece preparar y descartar desde unstaged y retirar desde staged para modificaciones de texto completas.
 3. Si cambió la base, detener la acción y ofrecer volver a cargar. Tras aplicar, consultar ambos grupos y conservar el foco cerca de la selección anterior.
 4. Si solo se admite la operación por archivo, indicarlo antes de actuar. Nunca ampliar silenciosamente una selección.
+
+El adaptador mantiene el parche exacto y su revisión en Rust. Solo ofrece acciones si el archivo es rastreado, regular, no es renombre ni submódulo, el diff completo está disponible y sus líneas se representan sin pérdida. Las vistas grandes se leen por ventanas hasta un límite acumulado de 16 MiB; una ventana truncada no habilita acciones.
+
+## Descartar cambios pendientes
+
+La acción de descarte aparece en la comparación unstaged solo cuando Rust puede volver a validar un archivo rastreado y la vista previa no está truncada. La confirmación identifica la ruta y explica que el directorio de trabajo volverá al contenido del índice. Si había una versión preparada, permanece en el índice. Los cambios binarios se identifican como tales antes de confirmar; la acción sigue afectando a un único archivo.
 
 ## Editor de conflictos
 
 Mostrar versión base cuando exista, ambas versiones identificadas por su procedencia y un resultado editable. En un rebase, nombrar el trabajo que se está reaplicando y la base de destino. Evitar «mío» y «suyo» sin contexto.
 
-- Permitir elegir un lado, combinar o editar por bloque. Distinguir guardar en disco de marcar como resuelto en el índice.
+- Permitir elegir un lado completo o editar el resultado de texto. Distinguir guardar en disco de marcar como resuelto en el índice.
 - Antes de sobrescribir, comprobar que el archivo no cambió externamente. Mostrar marcadores restantes como advertencia y consultar el índice para determinar si el conflicto sigue abierto.
 - Para eliminación frente a modificación, ofrecer conservar o eliminar con vista previa. En binarios, elegir una versión completa. Si el conflicto no es compatible, facilitar resolución externa y actualización.
 - Mostrar cuántos archivos quedan. Habilitar «Continuar» según la operación detectada y su estado. Revisar y confirmar «Abortar» por separado.

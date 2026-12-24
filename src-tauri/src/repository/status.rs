@@ -1,7 +1,7 @@
 use super::{label, Error, Session, StatusSnapshot};
 use serde::Serialize;
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalFile {
     pub id: usize,
@@ -35,7 +35,28 @@ pub async fn read(session: &Session) -> Result<Status, Error> {
 }
 
 pub async fn read_locked(session: &Session) -> Result<Status, Error> {
+    let (mut status, index_bytes) = scan(session).await?;
     let mut snapshot = session.status.lock().await;
+    status.version = session.next_id();
+    let index_version = snapshot
+        .as_ref()
+        .filter(|previous| previous.index_bytes == index_bytes)
+        .map(|previous| previous.index_version.clone())
+        .unwrap_or_else(|| session.next_id());
+    status.index_version = index_version.clone();
+    *snapshot = Some(StatusSnapshot {
+        version: status.version.clone(),
+        index_version,
+        head: status.head.clone(),
+        branch: status.branch.clone(),
+        operation: status.operation,
+        files: status.files.clone(),
+        index_bytes,
+    });
+    Ok(status)
+}
+
+pub async fn scan(session: &Session) -> Result<(Status, Vec<u8>), Error> {
     let bytes = session
         .run(
             &[
@@ -58,21 +79,7 @@ pub async fn read_locked(session: &Session) -> Result<Status, Error> {
         .complete()?;
     let mut status = parse(&bytes)?;
     status.operation = operation(&session.scope);
-    status.version = session.next_id();
-    let index_version = snapshot
-        .as_ref()
-        .filter(|previous| previous.index_bytes == index_bytes)
-        .map(|previous| previous.index_version.clone())
-        .unwrap_or_else(|| session.next_id());
-    status.index_version = index_version.clone();
-    *snapshot = Some(StatusSnapshot {
-        version: status.version.clone(),
-        index_version,
-        head: status.head.clone(),
-        files: status.files.clone(),
-        index_bytes,
-    });
-    Ok(status)
+    Ok((status, index_bytes))
 }
 
 fn operation(scope: &super::Scope) -> Option<&'static str> {

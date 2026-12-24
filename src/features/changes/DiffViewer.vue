@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import type { Diff } from "../../shared/ipc/repository";
+import type { Diff, HunkAction } from "../../shared/ipc/repository";
 import VirtualRows from "../../shared/ui/VirtualRows.vue";
 import { diffLines, pairLines } from "./diff-lines";
 
@@ -9,8 +9,14 @@ const props = defineProps<{
   base: string;
   target: string;
   loading: boolean;
+  hunkActions?: HunkAction[];
 }>();
-defineEmits<{ expand: [] }>();
+defineEmits<{ expand: []; hunk: [id: string, action: HunkAction] }>();
+const actionLabel: Record<HunkAction, string> = {
+  stage: "Preparar",
+  unstage: "Retirar",
+  discard: "Descartar",
+};
 const layout = ref<"unified" | "split">("unified");
 const lines = computed(() => diffLines(props.diff));
 const pairs = computed(() => pairLines(lines.value));
@@ -58,6 +64,25 @@ const short = (text: string) =>
         </button>
         <button :aria-pressed="layout === 'split'" @click="layout = 'split'">
           Lado a lado
+        </button>
+      </div>
+    </div>
+    <div v-if="diff.hunks.length && hunkActions?.length" class="hunk-actions">
+      <div
+        v-for="(hunk, index) in diff.hunks"
+        :key="hunk.id"
+        class="hunk-action-row"
+      >
+        <span>Fragmento {{ index + 1 }}</span>
+        <button
+          v-for="action in hunkActions"
+          :key="action"
+          class="control"
+          :aria-label="`${actionLabel[action]} fragmento ${index + 1}`"
+          :disabled="loading"
+          @click="$emit('hunk', hunk.id, action)"
+        >
+          {{ actionLabel[action] }}
         </button>
       </div>
     </div>
@@ -315,5 +340,24 @@ const short = (text: string) =>
 }
 .diff-limit {
   justify-content: space-between;
+}
+.hunk-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-block-end: 1px solid var(--line);
+}
+.hunk-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.hunk-action-row > span {
+  min-width: 7rem;
+  color: var(--ink);
 }
 </style>

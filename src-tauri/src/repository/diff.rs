@@ -2,7 +2,7 @@ use super::{history::diff_tree, native_path, process::args, text, Error, Session
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::Read,
+    io::{Read, Seek, SeekFrom},
     path::{Component, Path},
 };
 
@@ -26,9 +26,13 @@ pub enum Side {
 pub struct Diff {
     pub kind: &'static str,
     pub text: String,
+    pub exact: bool,
     pub truncated: bool,
     pub can_expand: bool,
     pub revision: Option<String>,
+    pub next_offset: Option<u64>,
+    pub offset: u64,
+    pub hunks: Vec<super::hunks::Hunk>,
 }
 
 pub async fn read(
@@ -38,10 +42,22 @@ pub async fn read(
     file_id: usize,
     blocks: usize,
 ) -> Result<Diff, Error> {
-    if !(1..=MAX_BLOCKS).contains(&blocks) {
+    page(session, side, version, file_id, blocks, 0).await
+}
+
+pub async fn page(
+    session: &Session,
+    side: Side,
+    version: &str,
+    file_id: usize,
+    blocks: usize,
+    offset: u64,
+) -> Result<Diff, Error> {
+    if offset > 512 * 1024 * 1024 || !(1..=MAX_BLOCKS).contains(&blocks) {
         return Err(Error::InvalidRequest);
     }
     let maximum = blocks * BLOCK_BYTES;
+    let mut eligible = false;
     let (mut command, raw, original) = match side {
         Side::Commit | Side::Comparison => {
             let snapshot = match side {
@@ -66,6 +82,12 @@ pub async fn read(
                 .filter(|current| current.version == version)
                 .ok_or(Error::StateChanged)?;
             let file = files.files.get(file_id).ok_or(Error::InvalidRequest)?;
+            eligible = !file.submodule
+                && file.original.is_none()
+                && matches!(
+                    (side, file.index, file.worktree),
+                    (Side::Worktree, _, Some('M')) | (Side::Index, Some('M'), _)
+                );
             let mut command = args(&[
                 "diff",
                 "--no-ext-diff",
@@ -73,6 +95,9 @@ pub async fn read(
                 "--no-color",
                 "--no-relative",
                 "--patch",
+                "--full-index",
+                "--unified=3",
+                "--no-color-moved",
                 "--find-renames",
                 "--ignore-submodules=dirty",
                 "--submodule=short",
@@ -98,13 +123,17 @@ pub async fn read(
                     drop(snapshot);
                     let root = session.scope.root.clone();
                     session.validate().await?;
+                    let before = worktree_revision(session, &raw, None).await?;
                     let preview_path = raw.clone();
                     let mut result = tauri::async_runtime::spawn_blocking(move || {
-                        preview(&root, &preview_path, blocks)
+                        preview(&root, &preview_path, blocks, offset)
                     })
                     .await
                     .map_err(|_| Error::GitFailed)??;
                     result.revision = Some(worktree_revision(session, &raw, None).await?);
+                    if result.revision.as_ref() != Some(&before) {
+                        return Err(Error::StateChanged);
+                    }
                     return Ok(result);
                 }
                 _ => return Err(Error::InvalidRequest),
@@ -132,7 +161,16 @@ pub async fn read(
             "--output-indicator-context= ",
         ]),
     );
-    let output = session.run(&command, maximum).await?;
+    let before = if matches!(side, Side::Worktree) || eligible {
+        Some(worktree_revision(session, &raw, original.as_deref()).await?)
+    } else {
+        None
+    };
+    session.validate().await?;
+    let output = session
+        .git
+        .window(&session.scope.root, &command, maximum, true, offset)
+        .await?;
     if !output.truncated && output.code != Some(0) {
         return Err(Error::GitFailed);
     }
@@ -147,13 +185,27 @@ pub async fn read(
     } else {
         "patch"
     };
-    let revision = if matches!(side, Side::Worktree) {
+    let revision = if before.is_some() {
         Some(worktree_revision(session, &raw, original.as_deref()).await?)
     } else {
         None
     };
-    let mut result = bounded(kind, patch, output.truncated, blocks);
+    if revision != before {
+        return Err(Error::StateChanged);
+    }
+    let mut result = bounded(kind, patch, output.truncated, blocks, offset);
     result.revision = revision;
+    if eligible && kind == "patch" && !result.truncated {
+        result.hunks = super::hunks::remember(
+            session,
+            version,
+            file_id,
+            matches!(side, Side::Index),
+            blocks,
+            &result,
+        )
+        .await;
+    }
     Ok(result)
 }
 
@@ -218,7 +270,7 @@ async fn single_worktree_revision(session: &Session, raw: &[u8]) -> Result<Strin
     super::oid(value)
 }
 
-fn preview(root: &Path, raw: &[u8], blocks: usize) -> Result<Diff, Error> {
+fn preview(root: &Path, raw: &[u8], blocks: usize, offset: u64) -> Result<Diff, Error> {
     let relative = native_path(raw)?;
     if !relative
         .components()
@@ -239,25 +291,35 @@ fn preview(root: &Path, raw: &[u8], blocks: usize) -> Result<Diff, Error> {
             target.as_os_str().as_encoded_bytes().to_vec(),
             false,
             blocks,
+            offset,
         ));
     }
     if !metadata.is_file() {
-        return Ok(bounded("unsupported", Vec::new(), false, blocks));
+        return Ok(bounded("unsupported", Vec::new(), false, blocks, offset));
     }
     let maximum = blocks * BLOCK_BYTES;
     let mut data = Vec::new();
     fs::File::open(&path)
-        .and_then(|file| file.take(maximum as u64 + 1).read_to_end(&mut data))
+        .and_then(|mut file| {
+            file.seek(SeekFrom::Start(offset))?;
+            file.take(maximum as u64 + 1).read_to_end(&mut data)
+        })
         .map_err(|_| Error::StateChanged)?;
     if data.iter().take(8_000).any(|byte| *byte == 0) {
-        return Ok(bounded("binary", Vec::new(), false, blocks));
+        return Ok(bounded("binary", Vec::new(), false, blocks, offset));
     }
     let truncated = data.len() > maximum;
     data.truncate(maximum);
-    Ok(bounded("untracked", data, truncated, blocks))
+    Ok(bounded("untracked", data, truncated, blocks, offset))
 }
 
-fn bounded(kind: &'static str, mut bytes: Vec<u8>, mut truncated: bool, blocks: usize) -> Diff {
+fn bounded(
+    kind: &'static str,
+    mut bytes: Vec<u8>,
+    mut truncated: bool,
+    blocks: usize,
+    offset: u64,
+) -> Diff {
     if let Some((position, _)) = bytes
         .iter()
         .enumerate()
@@ -267,11 +329,27 @@ fn bounded(kind: &'static str, mut bytes: Vec<u8>, mut truncated: bool, blocks: 
         truncated |= position + 1 < bytes.len();
         bytes.truncate(position + 1);
     }
+    if truncated {
+        if let Some(last) = bytes.iter().rposition(|b| *b == b'\n') {
+            bytes.truncate(last + 1);
+        } else if let Err(err) = std::str::from_utf8(&bytes) {
+            if err.error_len().is_none() {
+                bytes.truncate(err.valid_up_to());
+            }
+        }
+    }
+    let next = offset + bytes.len() as u64;
+    let display = text(&bytes);
+    let exact = display.as_bytes() == bytes;
     Diff {
         kind,
-        text: text(&bytes),
-        truncated,
-        can_expand: truncated && blocks < MAX_BLOCKS,
+        offset,
+        next_offset: (truncated && next <= 512 * 1024 * 1024).then_some(next),
+        hunks: Vec::new(),
+        text: display,
+        exact,
+        truncated: truncated || offset > 0,
+        can_expand: truncated && next <= 512 * 1024 * 1024,
         revision: None,
     }
 }

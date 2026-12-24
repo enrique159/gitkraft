@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
-const props = defineProps<{ count: number; rowHeight: number }>();
+const props = defineProps<{
+  count: number;
+  rowHeight: number;
+  scrollRoot?: HTMLElement;
+}>();
 const viewport = ref<HTMLElement>();
 const scroll = ref(0);
 const height = ref(500);
@@ -28,18 +32,72 @@ const indices = computed(() =>
   ),
 );
 let observer: ResizeObserver | undefined;
+let observedRoot: HTMLElement | undefined;
+let mounted = false;
+
+function updateViewport() {
+  const element = viewport.value;
+  if (!element) return;
+  const root = props.scrollRoot;
+  if (root) {
+    scroll.value =
+      root.getBoundingClientRect().top - element.getBoundingClientRect().top;
+    height.value = root.clientHeight;
+  } else {
+    scroll.value = element.scrollTop;
+    height.value = element.clientHeight;
+  }
+}
+
+function observeViewport() {
+  observer?.disconnect();
+  observedRoot?.removeEventListener("scroll", updateViewport);
+  observer = undefined;
+  observedRoot = props.scrollRoot;
+  const element = viewport.value;
+  if (!element) return;
+  if (typeof ResizeObserver !== "undefined") {
+    observer = new ResizeObserver(updateViewport);
+    observer.observe(element);
+    if (observedRoot) observer.observe(observedRoot);
+  }
+  if (observedRoot) {
+    observedRoot.addEventListener("scroll", updateViewport, { passive: true });
+  }
+  updateViewport();
+}
+
 onMounted(() => {
-  if (!viewport.value || typeof ResizeObserver === "undefined") return;
-  observer = new ResizeObserver(([entry]) => {
-    if (entry) height.value = entry.contentRect.height;
-  });
-  observer.observe(viewport.value);
+  mounted = true;
+  observeViewport();
 });
-onBeforeUnmount(() => observer?.disconnect());
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  observedRoot?.removeEventListener("scroll", updateViewport);
+});
+watch(
+  () => props.scrollRoot,
+  () => {
+    if (mounted) observeViewport();
+  },
+);
 
 function reveal(index: number) {
   const element = viewport.value;
   if (!element) return;
+  if (props.scrollRoot) {
+    const root = props.scrollRoot;
+    const top =
+      element.getBoundingClientRect().top -
+      root.getBoundingClientRect().top +
+      index * props.rowHeight;
+    const bottom = top + props.rowHeight;
+    if (top < 0) root.scrollTop += top;
+    else if (bottom > root.clientHeight)
+      root.scrollTop += bottom - root.clientHeight;
+    updateViewport();
+    return;
+  }
   const top = index * props.rowHeight;
   if (top < element.scrollTop) element.scrollTop = top;
   else if (top + props.rowHeight > element.scrollTop + height.value) {
@@ -56,8 +114,11 @@ defineExpose({ reveal, contains, focus: () => viewport.value?.focus() });
 <template>
   <div
     ref="viewport"
-    class="virtual-rows"
-    @scroll="scroll = ($event.target as HTMLElement).scrollTop"
+    :class="[
+      'virtual-rows',
+      { 'virtual-rows-external': !!scrollRoot },
+    ]"
+    @scroll="updateViewport"
   >
     <div :style="{ height: `${count * rowHeight}px` }">
       <div :style="{ transform: `translateY(${start * rowHeight}px)` }">
@@ -73,6 +134,9 @@ defineExpose({ reveal, contains, focus: () => viewport.value?.focus() });
   min-height: 0;
   min-width: 0;
   overscroll-behavior: contain;
+}
+.virtual-rows-external {
+  overflow: visible;
 }
 .virtual-rows:focus-visible {
   outline: 2px solid var(--accent);

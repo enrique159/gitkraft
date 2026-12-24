@@ -40,7 +40,11 @@ La inspección preliminar localiza los punteros a los metadatos para presentar e
 | Integrar | Referencias, índice, archivos y posible estado de operación | Detectar conflictos y mostrar los pasos disponibles |
 | Publicar | Referencia remota seleccionada y seguimiento solicitado | Comprobar el resultado remoto antes de declarar éxito |
 
+El descarte puntual de cambios unstaged restaura un archivo rastreado desde el índice (`git restore --worktree -- <ruta>`). No modifica la versión preparada. Antes de ejecutarlo, comprobar estado, HEAD, índice y revisión de contenido; rechazar vistas obsoletas. No ampliar el descarte a otros archivos ni admitir rutas sin seguimiento, renombres o conflictos en este recorrido.
+
 Durante merge, rebase, cherry-pick o revert, consultar la operación en curso y sus acciones válidas. No manipular a mano archivos internos, bloqueos ni secuencias de Git. Si hay un bloqueo, mantener el diagnóstico y permitir actualizar.
+
+H4 desactiva auto-stash y vuelve a validar referencias, archivos y contenido para sus acciones tipadas. Merge y rebase exigen cambios rastreados guardados, inspeccionan ambos lados y rechazan colisiones de archivos locales. Los stashes se inspeccionan con sus árboles staged, unstaged y sin seguimiento; incluir los últimos requiere una opción explícita. Al aplicar se conserva el stash original y se restaura el índice con `--index` por defecto. Cherry-pick, revert y amend reciben la identidad configurada para GitKraft. Amend puede ignorar el índice (`--only`) al cambiar únicamente el mensaje.
 
 Para operaciones destructivas, aplicar la [política de confirmación](seguridad.md). Diferenciar archivos sin seguimiento de cambios rastreados. El descarte de un archivo rastreado nunca debe limpiar directorios completos. En un reset indicar por separado el efecto sobre referencia, índice y archivos. En una reescritura remota, si llega a admitirse, exigir la referencia y el valor remoto esperado revisado por el usuario. Ver [git push](https://git-scm.com/docs/git-push).
 

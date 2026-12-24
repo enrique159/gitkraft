@@ -80,3 +80,7 @@ El índice, `HEAD`, las referencias, el estado y las 5 576 rutas comprobadas coi
 Una ejecución optimizada de las pruebas Rust en macOS 27.2.1 arm64 con Git 2.47.1 midió 27,0 ms para encontrar una coincidencia situada más allá de la primera página de un historial sintético de 107 commits. Comparar dos revisiones y obtener el diff de un archivo tardó 21,3 y 21,5 ms al probar cada dirección.
 
 La medición usa `Instant` en la prueba `searches_beyond_graph_page_and_compares_in_both_directions`, fuera de la creación del repositorio. Incluye los subprocesos Git y no incluye transporte IPC ni renderizado. Es una muestra funcional. Quedan pendientes las distribuciones de latencias con los historiales habituales y grandes descritos en esta guía.
+
+### Comprobación inicial de H4
+
+En modo release, leer el diff unstaged de un archivo de texto de 100 KiB en un repositorio temporal con Git real registró 30 repeticiones: mediana de 12,05 ms y p95 de 12,32 ms. El tiempo incluye el proceso Git y el análisis Rust; no incluye IPC ni renderizado. Es una medida puntual del backend, no una medición de la interfaz ni del paginado acumulado hasta 16 MiB. La prueba manual ignorada `measure_local_diff` reproduce este escenario.

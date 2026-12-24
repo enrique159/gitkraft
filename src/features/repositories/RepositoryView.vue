@@ -12,6 +12,8 @@ import {
   repositoryError,
   searchHistory,
   type Page,
+  type HunkAction,
+  type Status,
   type Repository,
 } from "../../shared/ipc/repository";
 import BranchPicker from "./BranchPicker.vue";
@@ -22,6 +24,9 @@ import HistoryList from "../history/HistoryList.vue";
 import HistorySearchResults from "../history/HistorySearchResults.vue";
 import FileList from "../changes/FileList.vue";
 import DiffViewer from "../changes/DiffViewer.vue";
+import ConflictEditor from "../changes/ConflictEditor.vue";
+import RecoveryView from "./RecoveryView.vue";
+import type { OperationAction } from "../../shared/ipc/repository";
 import { endpoints, useInspection } from "./useInspection";
 
 const props = defineProps<{
@@ -64,6 +69,7 @@ const {
   diffBusy,
   diffError,
   refresh,
+  acceptStatus,
   readHistory,
   readCommit,
   selectLocal,
@@ -71,13 +77,18 @@ const {
   retryDiff,
   stageFile,
   unstageFile,
+  discardWorktreeChange,
+  applyHunk,
   changeGroup,
   createCommit,
   preview,
 } = useInspection(props.repository.id, () => props.opening);
 const inspector = ref<HTMLElement>();
+const collectionBody = ref<HTMLElement>();
 const collaborationView = ref<InstanceType<typeof CollaborationView>>();
+const recoveryView = ref<InstanceType<typeof RecoveryView>>();
 const collaborationVisited = ref(false);
+const recoveryVisited = ref(false);
 const revisionComparison = ref<InstanceType<typeof RevisionComparison>>();
 const historyList = ref<InstanceType<typeof HistoryList>>();
 const historySearchInput = ref<HTMLInputElement>();
@@ -199,10 +210,12 @@ const mobileDetail = ref(false);
 const changesButton = ref<HTMLButtonElement>();
 const historyButton = ref<HTMLButtonElement>();
 const collaborationButton = ref<HTMLButtonElement>();
+const recoveryButton = ref<HTMLButtonElement>();
 const navigationButtons = {
   changes: changesButton,
   history: historyButton,
   collaboration: collaborationButton,
+  recovery: recoveryButton,
 };
 const branch = computed(
   () =>
@@ -226,10 +239,16 @@ const headline = computed(() =>
   view.value === "history" ? "Detalle del commit" : "Diferencias",
 );
 const selectedFile = computed(() =>
-  view.value === "changes" ? localFile.value : commitFile.value,
+  view.value === "changes"
+    ? localFile.value
+    : view.value === "history"
+      ? commitFile.value
+      : undefined,
 );
 const canInspect = computed(() =>
-  view.value === "changes" ? !!localFile.value : !!commitSelection.value,
+  view.value === "changes"
+    ? !!localFile.value
+    : view.value === "history" && !!commitSelection.value,
 );
 const pathCopied = ref(false);
 const copyError = ref(false);
@@ -241,6 +260,18 @@ function toggleCommitPanel() {
 }
 const mac = navigator.platform.startsWith("Mac");
 const replaceDialog = ref<HTMLDialogElement>();
+const discardDialog = ref<HTMLDialogElement>();
+const hunkDiscardDialog = ref<HTMLDialogElement>();
+const hunkDiscardReview = ref<{ id: string; path: string; patch: string }>();
+const discardReview = ref<{
+  fileId: number;
+  path: string;
+  expectedVersion: string;
+  revision: string;
+  kind: "patch" | "binary";
+  preview: string;
+  previewShortened: boolean;
+}>();
 const replacement = ref<{
   action: "stage" | "unstage";
   fileId: number;
@@ -265,6 +296,40 @@ const selectedAction = computed(() => {
   )
     return "stage" as const;
   return null;
+});
+const canDiscardSelected = computed(() => {
+  const file = localFile.value;
+  const currentDiff = diff.value;
+  return (
+    view.value === "changes" &&
+    localSelection.value?.side === "worktree" &&
+    !!file?.worktree &&
+    !file.conflict &&
+    !file.untracked &&
+    !file.submodule &&
+    !file.originalPath &&
+    !status.value?.operation &&
+    !!currentDiff?.revision &&
+    !currentDiff.truncated &&
+    (currentDiff.kind === "patch" || currentDiff.kind === "binary")
+  );
+});
+const hunkActions = computed<HunkAction[]>(() => {
+  const file = localFile.value;
+  if (
+    view.value !== "changes" ||
+    !file ||
+    file.conflict ||
+    file.submodule ||
+    !!file.originalPath ||
+    !!status.value?.operation ||
+    mutationBusy.value
+  )
+    return [];
+  if (localSelection.value?.side === "index" && file.index) return ["unstage"];
+  if (localSelection.value?.side === "worktree" && file.worktree)
+    return ["stage", "discard"];
+  return [];
 });
 
 function showDetail() {
@@ -300,8 +365,39 @@ function chooseCommit(id: string) {
 function switchView(next: typeof view.value) {
   mobileDetail.value = false;
   if (next === "collaboration") collaborationVisited.value = true;
+  if (next === "recovery") recoveryVisited.value = true;
   view.value = next;
   void nextTick(() => navigationButtons[next].value?.focus());
+}
+function applyReviewedHunk(id: string, action: HunkAction) {
+  if (action !== "discard") {
+    void applyHunk(id, action);
+    return;
+  }
+  const file = localFile.value;
+  const current = diff.value;
+  const hunk = current?.hunks.find((item) => item.id === id);
+  if (!file || !hunk || !current) return;
+  hunkDiscardReview.value = {
+    id,
+    path: file.path,
+    patch: current.text.split("\n").slice(hunk.start, hunk.end).join("\n"),
+  };
+  hunkDiscardDialog.value?.showModal();
+}
+async function confirmHunkDiscard() {
+  const review = hunkDiscardReview.value;
+  if (!review || mutationBusy.value) return;
+  hunkDiscardDialog.value?.close();
+  await applyHunk(review.id, "discard");
+}
+function receiveStatus(next: Status) {
+  acceptStatus(next);
+}
+function runOperation(action: OperationAction) {
+  if (!status.value?.version) return;
+  switchView("recovery");
+  void nextTick(() => recoveryView.value?.run(action));
 }
 function refreshRepository(branchChanged = false) {
   refresh();
@@ -348,6 +444,41 @@ async function performSelectedAction() {
   const revision = action === "stage" ? (diff.value?.revision ?? null) : null;
   if (action === "stage") await stageFile(file.id, revision);
   else await unstageFile(file.id, null);
+}
+
+function reviewDiscard() {
+  const file = localFile.value;
+  const currentStatus = status.value;
+  const currentDiff = diff.value;
+  if (
+    !canDiscardSelected.value ||
+    !file ||
+    !currentStatus ||
+    !currentDiff?.revision
+  )
+    return;
+  const previewLimit = 16_384;
+  discardReview.value = {
+    fileId: file.id,
+    path: file.path,
+    expectedVersion: currentStatus.version,
+    revision: currentDiff.revision,
+    kind: currentDiff.kind as "patch" | "binary",
+    preview: currentDiff.text.slice(0, previewLimit),
+    previewShortened: currentDiff.text.length > previewLimit,
+  };
+  discardDialog.value?.showModal();
+}
+
+async function confirmDiscard() {
+  const review = discardReview.value;
+  if (!review || mutationBusy.value) return;
+  discardDialog.value?.close();
+  await discardWorktreeChange(
+    review.fileId,
+    review.revision,
+    review.expectedVersion,
+  );
 }
 
 async function confirmReplacement() {
@@ -493,6 +624,15 @@ function commitShortcut(event: KeyboardEvent) {
         >
           <AppIcon name="collaboration" /> Colaboración
         </button>
+        <button
+          v-if="desktop"
+          ref="recoveryButton"
+          aria-controls="recovery-view"
+          :aria-current="view === 'recovery' ? 'page' : undefined"
+          @click="switchView('recovery')"
+        >
+          <AppIcon name="changes" /> Recuperación
+        </button>
       </nav>
       <section
         v-show="view === 'changes'"
@@ -506,7 +646,7 @@ function commitShortcut(event: KeyboardEvent) {
             status ? "Actualizando…" : "Cargando…"
           }}</span>
         </div>
-        <div class="collection-body">
+        <div ref="collectionBody" class="collection-body">
           <p v-if="mutationBusy" class="panel-message" role="status">
             Actualizando el index…
           </p>
@@ -529,10 +669,7 @@ function commitShortcut(event: KeyboardEvent) {
           <div
             v-for="group in groups.filter(({ files }) => files.length)"
             :key="group.side"
-            :class="[
-              'file-group',
-              { 'file-group-fill': group.files.length >= 7 },
-            ]"
+            class="file-group"
           >
             <h3>
               {{ group.label }}
@@ -576,7 +713,7 @@ function commitShortcut(event: KeyboardEvent) {
               :label="group.label"
               :list-id="group.side"
               :files="group.files"
-              :fill="group.files.length >= 7"
+              :scroll-root="collectionBody"
               :selected="
                 localSelection?.side === group.side
                   ? (localFile?.id ?? null)
@@ -596,36 +733,38 @@ function commitShortcut(event: KeyboardEvent) {
         >
           <div class="commit-header">
             <h3>Crear commit</h3>
-            <span
-              v-show="!commitCollapsed"
-              v-if="statusAt"
-              class="commit-updated"
-              >Actualizado a las {{ time.format(statusAt) }}</span
-            >
-            <button
-              type="button"
-              class="control icon-control commit-toggle"
-              :aria-label="
-                commitCollapsed
-                  ? 'Expandir panel de commit'
-                  : 'Colapsar panel de commit'
-              "
-              :aria-expanded="!commitCollapsed"
-              aria-controls="commit-content"
-              :data-tooltip="
-                commitCollapsed
-                  ? 'Expandir panel de commit'
-                  : 'Colapsar panel de commit'
-              "
-              :title="
-                commitCollapsed
-                  ? 'Expandir panel de commit'
-                  : 'Colapsar panel de commit'
-              "
-              @click="toggleCommitPanel"
-            >
-              <AppIcon :name="commitCollapsed ? 'chevronUp' : 'chevronDown'" />
-            </button>
+            <div class="commit-header-actions">
+              <span
+                v-show="!commitCollapsed"
+                v-if="statusAt"
+                class="commit-updated"
+                >Actualizado a las {{ time.format(statusAt) }}</span
+              >
+              <button
+                type="button"
+                class="control icon-control commit-toggle"
+                :aria-label="
+                  commitCollapsed
+                    ? 'Expandir panel de commit'
+                    : 'Colapsar panel de commit'
+                "
+                :aria-expanded="!commitCollapsed"
+                aria-controls="commit-content"
+                :data-tooltip="
+                  commitCollapsed
+                    ? 'Expandir panel de commit'
+                    : 'Colapsar panel de commit'
+                "
+                :title="
+                  commitCollapsed
+                    ? 'Expandir panel de commit'
+                    : 'Colapsar panel de commit'
+                "
+                @click="toggleCommitPanel"
+              >
+                <AppIcon :name="commitCollapsed ? 'chevronUp' : 'chevronDown'" />
+              </button>
+            </div>
           </div>
           <form
             v-show="!commitCollapsed"
@@ -831,7 +970,7 @@ function commitShortcut(event: KeyboardEvent) {
         </div>
       </section>
       <section
-        v-show="view !== 'collaboration'"
+        v-show="view !== 'collaboration' && view !== 'recovery'"
         ref="inspector"
         class="inspector"
         tabindex="-1"
@@ -875,6 +1014,41 @@ function commitShortcut(event: KeyboardEvent) {
                   @click="copy(commit.id)"
                 >
                   Copiar ID
+                </button>
+              </div>
+              <div class="commit-actions">
+                <button
+                  class="control"
+                  :disabled="!!status?.operation"
+                  @click="
+                    runOperation({
+                      kind: 'cherryPick',
+                      id: commit.id,
+                      parent: commit.parent,
+                    })
+                  "
+                >
+                  Cherry-pick…
+                </button>
+                <button
+                  class="control"
+                  :disabled="!!status?.operation"
+                  @click="
+                    runOperation({
+                      kind: 'revert',
+                      id: commit.id,
+                      parent: commit.parent,
+                    })
+                  "
+                >
+                  Revertir…
+                </button>
+                <button
+                  v-if="commit.id === status?.head"
+                  class="control"
+                  @click="switchView('recovery')"
+                >
+                  Enmendar HEAD…
                 </button>
               </div>
               <div v-if="commit.parents.length" class="parents">
@@ -973,6 +1147,14 @@ function commitShortcut(event: KeyboardEvent) {
                 :name="selectedAction === 'stage' ? 'stage' : 'unstage'"
               />
             </button>
+            <button
+              v-if="canDiscardSelected"
+              class="control discard-action"
+              :disabled="mutationBusy || statusBusy || createBusy"
+              @click="reviewDiscard"
+            >
+              Descartar…
+            </button>
           </div>
           <p v-if="mutationError" class="panel-message" role="alert">
             {{ mutationError }}
@@ -998,13 +1180,29 @@ function commitShortcut(event: KeyboardEvent) {
           <button v-if="diffError" class="control retry" @click="retryDiff">
             Reintentar
           </button>
+          <ConflictEditor
+            v-if="
+              view === 'changes' &&
+              localSelection?.side === 'conflict' &&
+              localFile &&
+              status
+            "
+            :active="view === 'changes'"
+            :repo-id="repository.id"
+            :version="status.version"
+            :file-id="localFile.id"
+            :operation="status.operation"
+            @updated="receiveStatus"
+          />
           <DiffViewer
-            v-if="diff"
+            v-else-if="diff"
             :diff="diff"
             :base="comparison[0]"
             :target="comparison[1]"
             :loading="diffBusy"
+            :hunk-actions="hunkActions"
             @expand="expandDiff"
+            @hunk="applyReviewedHunk"
           />
         </template>
         <p v-if="pathCopied" class="panel-message" role="status">
@@ -1026,6 +1224,19 @@ function commitShortcut(event: KeyboardEvent) {
         :report-progress="reportProgress"
         @refreshed="refresh"
         @compare="(base, target) => revisionComparison?.show(base, target)"
+      />
+      <RecoveryView
+        v-if="desktop && recoveryVisited"
+        v-show="view === 'recovery'"
+        id="recovery-view"
+        ref="recoveryView"
+        class="recovery-content"
+        :active="view === 'recovery'"
+        :repo-id="repository.id"
+        :status="status"
+        :selected-commit="commit"
+        @updated="receiveStatus"
+        @refreshed="refreshRepository(true)"
       />
     </div>
     <dialog
@@ -1059,6 +1270,67 @@ function commitShortcut(event: KeyboardEvent) {
               ? "Stage cambio unstaged"
               : "Unstage archivo"
           }}
+        </button>
+      </div>
+    </dialog>
+    <dialog
+      ref="discardDialog"
+      aria-labelledby="discard-title"
+      class="discard-dialog"
+    >
+      <h2 id="discard-title">¿Descartar el cambio de disco?</h2>
+      <p>
+        GitKraft sustituirá el contenido actual de
+        <code>{{ discardReview?.path }}</code> por la versión del índice. La
+        versión staged se conserva. El contenido unstaged de este archivo se
+        perderá.
+      </p>
+      <div v-if="discardReview?.kind === 'binary'" class="discard-preview">
+        El diff revisado indica cambios en un archivo binario.
+      </div>
+      <div v-else-if="discardReview" class="discard-preview">
+        <strong>Fragmento del diff revisado</strong>
+        <pre>{{ discardReview.preview }}</pre>
+        <small v-if="discardReview.previewShortened">
+          El diff completo sigue disponible en la vista de cambios; cierra esta
+          ventana para volver a revisarlo.
+        </small>
+      </div>
+      <div class="discard-actions">
+        <button class="control" autofocus @click="discardDialog?.close()">
+          Cancelar
+        </button>
+        <button
+          class="control discard-confirm"
+          :disabled="mutationBusy"
+          @click="confirmDiscard"
+        >
+          {{ mutationBusy ? "Descartando…" : "Descartar cambio unstaged" }}
+        </button>
+      </div>
+    </dialog>
+    <dialog
+      ref="hunkDiscardDialog"
+      aria-labelledby="hunk-discard-title"
+      class="discard-dialog"
+    >
+      <h2 id="hunk-discard-title">¿Descartar este fragmento?</h2>
+      <p>
+        Se quitará del directorio de trabajo el fragmento revisado de
+        <code>{{ hunkDiscardReview?.path }}</code>. Los cambios staged
+        permanecen.
+      </p>
+      <pre class="discard-preview">{{ hunkDiscardReview?.patch }}</pre>
+      <div class="discard-actions">
+        <button class="control" autofocus @click="hunkDiscardDialog?.close()">
+          Cancelar
+        </button>
+        <button
+          class="control discard-confirm"
+          :disabled="mutationBusy"
+          @click="confirmHunkDiscard"
+        >
+          {{ mutationBusy ? "Descartando…" : "Descartar fragmento" }}
         </button>
       </div>
     </dialog>
@@ -1159,6 +1431,9 @@ function commitShortcut(event: KeyboardEvent) {
   grid-template-columns: minmax(142px, 15%) minmax(245px, 39%) minmax(0, 1fr);
 }
 .collaboration-content {
+  grid-column: 2 / -1;
+}
+.recovery-content {
   grid-column: 2 / -1;
 }
 .repo-nav {
@@ -1315,16 +1590,8 @@ kbd {
   padding: 8px 12px;
 }
 .file-group {
-  margin-bottom: 12px;
-}
-.file-group-fill {
-  display: flex;
-  flex: 1 1 294px;
-  flex-direction: column;
-  min-height: 0;
-}
-.file-group-fill > h3 {
   flex: none;
+  margin-bottom: 12px;
 }
 .group-action {
   margin-left: auto;
@@ -1390,17 +1657,22 @@ kbd {
   align-items: center;
   gap: 8px;
 }
+.commit-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
 .commit-header h3 {
   margin: 0;
   font-size: 13px;
 }
 .commit-updated {
-  margin-left: auto;
   color: var(--muted);
-  font-size: 11px;
-}
-.commit-toggle {
-  margin-left: auto;
+  font-size: 10px;
+  opacity: 0.68;
+  text-align: right;
+  white-space: nowrap;
 }
 .commit-toggle:hover::after,
 .commit-toggle:focus-visible::after {
@@ -1456,9 +1728,16 @@ kbd {
 }
 .commit-submit kbd {
   margin-left: 5px;
+  border-color: light-dark(#e4dcff, #ffffff42);
+  color: light-dark(#4c367e, #fff);
+  background: light-dark(#f8f6ff, #ffffff14);
 }
 .file-action {
   color: var(--accent);
+}
+.discard-action,
+.discard-confirm {
+  color: var(--danger);
 }
 .replace-dialog {
   width: min(760px, 92vw);
@@ -1501,12 +1780,57 @@ kbd {
   gap: 8px;
   margin-top: 14px;
 }
+.discard-dialog {
+  width: min(680px, 92vw);
+  max-width: 680px;
+}
+.discard-dialog h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.discard-dialog > p {
+  margin: 8px 0 14px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.discard-preview {
+  display: grid;
+  gap: 6px;
+  max-height: 36vh;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: 12px;
+}
+.discard-preview pre {
+  margin: 0;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font:
+    11px/1.45 ui-monospace,
+    monospace;
+}
+.discard-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
 .selected-file {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   padding: 10px 12px;
   gap: 8px;
+  min-width: 0;
+}
+.selected-file > div:first-child {
+  flex: 1 1 auto;
   min-width: 0;
 }
 .selected-file h3 {
@@ -1587,6 +1911,9 @@ time {
     grid-template-rows: auto minmax(0, 1fr);
   }
   .collaboration-content {
+    grid-column: 1;
+  }
+  .recovery-content {
     grid-column: 1;
   }
   .repo-nav {

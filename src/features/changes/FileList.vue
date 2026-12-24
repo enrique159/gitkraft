@@ -18,7 +18,7 @@ const props = defineProps<{
   label: string;
   selected: number | null;
   listId: string;
-  fill?: boolean;
+  scrollRoot?: HTMLElement;
 }>();
 const emit = defineEmits<{ select: [id: number] }>();
 const viewport = ref<InstanceType<typeof VirtualRows>>();
@@ -62,7 +62,8 @@ function move(event: KeyboardEvent) {
     ref="viewport"
     :count="files.length"
     :row-height="42"
-    :class="['files', { 'files-fill': fill }]"
+    :scroll-root="scrollRoot"
+    class="files"
     role="listbox"
     tabindex="0"
     :aria-label="label"
@@ -122,13 +123,6 @@ function move(event: KeyboardEvent) {
   padding: 0 12px;
   cursor: pointer;
   border-bottom: 1px solid var(--line);
-}
-.files {
-  max-height: 294px;
-}
-.files-fill {
-  flex: 1;
-  max-height: none;
 }
 .file-row:hover,
 .file-row[aria-selected="true"] {

@@ -881,7 +881,7 @@ pub async fn clone_repository(
 
 pub type FetchTimes = BTreeMap<String, u64>;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitPreview {
     id: String,
@@ -897,7 +897,7 @@ pub struct ExchangePreview {
     truncated: bool,
 }
 
-async fn commit_previews(
+pub(super) async fn commit_previews(
     session: &Session,
     from: &str,
     exclude: Option<&str>,

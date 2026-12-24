@@ -41,11 +41,42 @@ El 22 de diciembre de 2026 se generó GitKraft 0.1.0 en macOS 27.2.1 arm64 con G
 - Desde el paquete, se clonó en una carpeta vacía tras revisar origen efectivo y destino, se publicó una rama tras revisar su commit saliente y se creó y publicó una etiqueta elegida. El segundo clon obtuvo el commit y la etiqueta e integró el commit por avance directo.
 - Tras crear dos puntas distintas, el paquete mostró el rechazo al publicar. Obtener de nuevo mostró un commit por cada lado y deshabilitó la integración. La comparación listó los archivos de cada punta, mostró el diff e invirtió sus cambios al intercambiar base y destino. Git confirmó que las puntas no cambiaron tras el rechazo y que se conservaron las versiones preparada y pendiente de un archivo.
 - Se revisaron los temas claro y oscuro, Tab en el diálogo de publicación y Cmd + F en el historial. «Ver en el grafo» enfocó el commit seleccionado. En la variante de 400 × 620 px se comprobó el acceso a Historial y Comparar revisiones, el foco del buscador y la lista de commits divergentes sin salir del diálogo.
-- Queda pendiente probar la autenticación satisfactoria y el acceso rechazado con remotos de prueba HTTPS y SSH. Se requiere un destino autorizado con un gestor de credenciales de Git y un agente SSH configurados para la aplicación nativa.
+
+El 23 de diciembre de 2026 se compiló la revisión `3587317` de GitKraft 0.1.0 en macOS 27.2.1 arm64 con Git 2.47.1. Se usó un identificador de aplicación separado. Las pruebas se hicieron desde **Clonar repositorio** en el paquete nativo contra un repositorio sintético servido por HTTPS y OpenSSH en la interfaz de bucle local.
+
+| Caso | Resultado |
+| --- | --- |
+| HTTPS con acceso | Clon abierto en GitKraft y HEAD igual al commit del remoto. |
+| HTTPS con acceso rechazado | El servidor devolvió HTTP 401. GitKraft mostró el diagnóstico de autenticación, dejó la carpeta vacía y permitió reintentar. |
+| SSH con acceso | Clon abierto en GitKraft y HEAD igual al commit del remoto. |
+| SSH con acceso rechazado | El servidor rechazó la clave del agente de prueba. GitKraft mostró el diagnóstico de autenticación, dejó la carpeta vacía y permitió reintentar. |
+
+Se mantuvieron activas la validación del certificado TLS y la verificación de la identidad del servidor SSH. Se usaron un asistente de credenciales, un archivo de identidades conocidas y un agente SSH temporales. El primer intento HTTPS quedó esperando en el asistente del Llavero heredado de la configuración del sistema. Se canceló y se repitió con el asistente temporal como único asistente. Se comprobó que los archivos personales de SSH quedaron intactos y que no había una entrada del servidor de prueba en el Llavero. El alcance de esta matriz fue la clonación contra servidores controlados. La publicación y la obtención se verificaron en el recorrido anterior con remoto local.
 
 ### Selector rápido de ramas
 
 Las pruebas de Vue comprueban la carga al desplegar, el filtro sin coincidencias, el rechazo de Git, el refresco después del cambio y la confirmación con cambios locales. En el paquete de macOS arm64, una ventana de 400 px mostró los últimos commits de tres ramas sintéticas. Se verificaron los temas claro y oscuro, el cambio de rama con flechas e Intro y el retorno del foco con Esc. La carga de metadatos se limita al selector abierto.
+
+### H4 · Integración y recuperación
+
+Las pruebas Rust con Git real preparan dos hunks separados y verifican stage, unstage y descarte parcial; un cambio externo invalida el parche y conserva índice y disco. La lectura por ventanas de un archivo grande no pierde ni repite bytes. El flujo de stash guarda staged y unstaged, excluye los archivos sin seguimiento por defecto, permite incluirlos explícitamente, restaura con `--index` y elimina solo tras otra revisión. También verifica merge divergente, bloqueo por cambios rastreados, rebase interrumpido, reapertura y continuación o aborto después de revisar. Cherry-pick y revert crean el commit esperado. Amend prueba archivos staged sin cambiar el mensaje y cambio de mensaje conservando lo que queda staged. Vue comprueba revisión antes de aplicar o descartar un hunk, confirmación del stash, restauración staged/unstaged por defecto y guardado de texto separado de marcar resuelto.
+
+En la última ejecución automatizada: Vue 26/26 y Rust 27/27 pruebas ejecutables; queda una medición manual ignorada.
+
+### Paquete de escritorio de H4
+
+El 24 de diciembre de 2026 se generó GitKraft 0.1.0 con `npm run bundle -- --bundles app` para macOS arm64. La primera pasada encontró que Tauri rechazaba `get_conflict` por no estar declarado en la ACL. Se añadieron las órdenes de H4 a la generación de permisos de `src-tauri/build.rs` y a la capacidad `main`; después se reconstruyó el paquete y se repitieron los recorridos.
+
+| Caso | Resultado |
+| --- | --- |
+| Conflicto de texto | Se editó y guardó la resolución, se marcó en el índice y se continuó el merge. La operación terminó y el repositorio quedó limpio. |
+| Rebase interrumpido | Se cerró y reabrió la aplicación durante el conflicto. Se revisó el efecto del aborto y se confirmó; Git regresó a la rama original sin cambios locales. |
+| Conflicto binario | Se eligió una versión completa, se marcó resuelta y se continuó. El archivo final coincidió con los bytes del lado elegido. |
+| Fragmento obsoleto | Un cambio externo posterior a la vista previa fue rechazado; la interfaz actualizó el diff y conservó la modificación externa. |
+| Operación con cambios previos | La integración fue bloqueada al revisar con cambios rastreados sin guardar; Git conservó esos cambios. |
+| Teclado y temas | Se revisaron recuperación y conflictos binarios en temas claro y oscuro, con foco visible al navegar con Tab. |
+
+Todos los recorridos se hicieron en repositorios sintéticos temporales desde el paquete nativo. La medición manual ignorada no formó parte de esta matriz.
 
 ## Repositorios de prueba
 
@@ -68,7 +99,11 @@ Para inspecciones de solo lectura, verificar referencias, objetos del índice y 
 | H2 · Cambio externo     | Editar en disco tras abrir una vista previa                                              | Se invalida la acción y el índice permanece intacto              |
 | H2 · Error de escritura | Probar índice bloqueado y rechazo de un hook de prueba                                   | Sin borrado de bloqueos, reintento ciego ni pérdida del mensaje  |
 | H3 · Divergencia        | Publicar desde dos clones con commits incompatibles                                      | Rechazo explicado y rama remota sin sobrescribir                 |
-| H4 · Conflicto          | Interrumpir y reabrir merge o rebase                                                     | Reanudar o abortar según el estado real                          |
+| H4 · Descarte           | Revisar un cambio unstaged y confirmarlo                                                 | Restaurar desde el índice, conservar lo preparado y rechazar una vista obsoleta |
+| H4 · Hunk               | Preparar, retirar y descartar cambios separados                                          | Solo cambia el fragmento seleccionado y se rechaza la revisión externa |
+| H4 · Stash              | Guardar, inspeccionar, aplicar y eliminar; probar el checkbox sin seguimiento            | Restaurar la separación staged/unstaged, conservar el stash y no limpiar archivos excluidos |
+| H4 · Conflicto          | Interrumpir, reabrir, resolver, continuar o abortar merge/rebase                         | Reanudar o abortar según el estado real y conservar el commit original tras abortar |
+| H4 · Commits            | Cherry-pick, revert y amend con elecciones independientes                                | Previsualizar cambios y conservar staged al cambiar solo el mensaje |
 | H5 · Worktrees          | Cambiar el índice en una copia y una referencia compartida en otra                       | Índices independientes y referencias actualizadas                |
 
 ## Comprobaciones transversales

@@ -747,6 +747,63 @@ describe("Repository inspection", () => {
     );
   });
 
+  it("reviews a worktree diff before discarding it and keeps the staged version", async () => {
+    const currentStatus = {
+      ...demoStatus,
+      files: [demoStatus.files[0]!],
+    };
+    const restoredStatus = {
+      ...currentStatus,
+      version: "discarded-worktree-change",
+      indexVersion: "same-reviewed-index",
+      files: [{ ...currentStatus.files[0]!, worktree: null }],
+    };
+    ipc.mockImplementation(async (command, args) => {
+      if (command === "open_repository") return demoRepository;
+      if (command === "get_app_settings") return defaultSettings;
+      if (command === "get_status") return currentStatus;
+      if (command === "list_commits") return demoHistory;
+      if (command === "get_diff")
+        return demoDiff(
+          (args as { request: Parameters<typeof demoDiff>[0] }).request,
+        );
+      if (command === "discard_worktree_change") return restoredStatus;
+      return fixtures.success;
+    });
+    app = mountApp();
+    get(".primary").click();
+    await flushPromises();
+    get('[aria-label="Unstaged"]').dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    await flushPromises();
+    expect(get(".discard-action").textContent).toContain("Descartar");
+    get(".discard-action").click();
+    await nextTick();
+    expect(get(".discard-dialog[open]").textContent).toContain("src/tareas.ts");
+    expect(get(".discard-dialog[open]").textContent).toContain(
+      "La versión staged se conserva",
+    );
+    expect(
+      ipc.mock.calls.some(([command]) => command === "discard_worktree_change"),
+    ).toBe(false);
+    get(".discard-confirm").click();
+    await flushPromises();
+    const call = ipc.mock.calls.find(
+      ([command]) => command === "discard_worktree_change",
+    );
+    expect(call?.[1]).toEqual({
+      request: {
+        repoId: demoRepository.id,
+        expectedVersion: currentStatus.version,
+        fileId: currentStatus.files[0]!.id,
+        revision: "demo-revision",
+      },
+    });
+    expect(document.querySelector('[aria-label="Unstaged"]')).toBeNull();
+    expect(get('[aria-label="Staged"]').textContent).toContain("src/tareas.ts");
+  });
+
   it("shows both sides of a partially staged file while counting it once", async () => {
     ipc.mockImplementation(async (command, args) => {
       if (command === "get_app_settings") return defaultSettings;
@@ -782,6 +839,331 @@ describe("Repository inspection", () => {
     await flushPromises();
     expect(get(".diff-comparison").textContent).toContain("Working tree");
     expect(get(".diff-lines").textContent).toContain(".sort(porPrioridad)");
+  });
+
+  it("offers reviewed hunk actions and sends only the selected hunk", async () => {
+    const stagedStatus = {
+      ...demoStatus,
+      version: "after-hunk",
+      files: [
+        { ...demoStatus.files[0]!, worktree: null },
+        demoStatus.files[1]!,
+      ],
+    };
+    ipc.mockImplementation(async (command, args) => {
+      if (command === "get_app_settings") return defaultSettings;
+      if (command === "open_repository") return demoRepository;
+      if (command === "get_status") return demoStatus;
+      if (command === "list_commits") return demoHistory;
+      if (command === "get_diff")
+        return {
+          ...demoDiff(
+            (args as { request: Parameters<typeof demoDiff>[0] }).request,
+          ),
+          hunks: [
+            { id: "reviewed-hunk", start: 0, end: 1 },
+            { id: "other-hunk", start: 1, end: 2 },
+          ],
+        };
+      if (command === "apply_hunk") return stagedStatus;
+      return fixtures.success;
+    });
+    app = mountApp();
+    get(".primary").click();
+    await flushPromises();
+    get('[aria-label="Unstaged"]').dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    await flushPromises();
+    const prepare = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".hunk-action-row button"),
+    ).find((button) => button.textContent?.trim() === "Preparar");
+    expect(prepare).toBeTruthy();
+    expect(document.querySelectorAll(".hunk-action-row")).toHaveLength(2);
+    prepare!.click();
+    await flushPromises();
+    expect(ipc).toHaveBeenCalledWith("apply_hunk", {
+      repoId: demoRepository.id,
+      hunkId: "reviewed-hunk",
+      action: "stage",
+    });
+  });
+
+  it("asks before discarding a reviewed hunk", async () => {
+    ipc.mockImplementation(async (command, args) => {
+      if (command === "get_app_settings") return defaultSettings;
+      if (command === "open_repository") return demoRepository;
+      if (command === "get_status") return demoStatus;
+      if (command === "list_commits") return demoHistory;
+      if (command === "get_diff")
+        return {
+          ...demoDiff(
+            (args as { request: Parameters<typeof demoDiff>[0] }).request,
+          ),
+          hunks: [{ id: "discard-hunk", start: 0, end: 1 }],
+        };
+      if (command === "apply_hunk") return demoStatus;
+      return fixtures.success;
+    });
+    app = mountApp();
+    get(".primary").click();
+    await flushPromises();
+    get('[aria-label="Unstaged"]').dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    await flushPromises();
+    Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".hunk-action-row button"),
+    )
+      .find((button) => button.textContent?.trim() === "Descartar")!
+      .click();
+    await nextTick();
+    expect(
+      get('dialog[aria-labelledby="hunk-discard-title"][open]').textContent,
+    ).toContain("src/tareas.ts");
+    expect(ipc.mock.calls.some(([command]) => command === "apply_hunk")).toBe(
+      false,
+    );
+    get(
+      'dialog[aria-labelledby="hunk-discard-title"] .discard-confirm',
+    ).click();
+    await flushPromises();
+    expect(ipc).toHaveBeenCalledWith("apply_hunk", {
+      repoId: demoRepository.id,
+      hunkId: "discard-hunk",
+      action: "discard",
+    });
+  });
+
+  it("reviews a stash before executing and keeps untracked files excluded by default", async () => {
+    const preview = {
+      token: "operation-token",
+      branch: "main",
+      head: demoStatus.head,
+      operation: null,
+      target: null,
+      published: false,
+      paths: ["src/tareas.ts"],
+      excluded: ["notas.md"],
+      sections: [
+        { title: "Staged", content: "staged patch", truncated: false },
+        { title: "Unstaged", content: "working patch", truncated: false },
+      ],
+      incoming: [],
+      outgoing: [],
+      more: false,
+    };
+    ipc.mockImplementation(async (command) => {
+      if (command === "get_app_settings") return defaultSettings;
+      if (command === "open_repository") return demoRepository;
+      if (command === "get_status") return demoStatus;
+      if (command === "list_commits") return demoHistory;
+      if (command === "list_stashes")
+        return { version: "stash-list", entries: [], truncated: false };
+      if (command === "collaboration_state")
+        return {
+          version: "collab",
+          branch: "refs/heads/main",
+          head: demoStatus.head,
+          refs: [],
+          remotes: [],
+          ahead: null,
+          behind: null,
+        };
+      if (command === "review_operation") return preview;
+      if (command === "execute_operation")
+        return { ...demoStatus, version: "after-stash" };
+      return fixtures.success;
+    });
+    app = mountApp();
+    get(".primary").click();
+    await flushPromises();
+    get('[aria-controls="recovery-view"]').click();
+    await flushPromises();
+    get(".recovery-view .primary").click();
+    await flushPromises();
+    expect(ipc).toHaveBeenCalledWith("review_operation", {
+      repoId: demoRepository.id,
+      expectedVersion: demoStatus.version,
+      action: {
+        kind: "saveStash",
+        message: "",
+        includeUntracked: false,
+      },
+    });
+    expect(get(".operation-dialog[open]").textContent).toContain("notas.md");
+    expect(
+      ipc.mock.calls.some(([command]) => command === "execute_operation"),
+    ).toBe(false);
+    get(".operation-actions .primary").click();
+    await flushPromises();
+    expect(ipc).toHaveBeenCalledWith("execute_operation", {
+      repoId: demoRepository.id,
+      token: "operation-token",
+    });
+  });
+
+  it("applies a stash with staged and unstaged restoration selected by default", async () => {
+    ipc.mockImplementation(async (command) => {
+      if (command === "get_app_settings") return defaultSettings;
+      if (command === "open_repository") return demoRepository;
+      if (command === "get_status") return demoStatus;
+      if (command === "list_commits") return demoHistory;
+      if (command === "list_stashes")
+        return {
+          version: "stash-list-v1",
+          entries: [{ id: "stash-id", subject: "stash@{0}: WIP" }],
+          truncated: false,
+        };
+      if (command === "collaboration_state")
+        return {
+          version: "collab",
+          branch: "refs/heads/main",
+          head: demoStatus.head,
+          refs: [],
+          remotes: [],
+          ahead: null,
+          behind: null,
+        };
+      if (command === "review_operation")
+        return {
+          token: "apply-token",
+          branch: "main",
+          head: demoStatus.head,
+          operation: null,
+          target: "stash@{0}",
+          published: false,
+          paths: ["src/tareas.ts"],
+          excluded: [],
+          sections: [],
+          incoming: [],
+          outgoing: [],
+          more: false,
+        };
+      return fixtures.success;
+    });
+    app = mountApp();
+    get(".primary").click();
+    await flushPromises();
+    get('[aria-controls="recovery-view"]').click();
+    await flushPromises();
+    const apply = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".stash-list button"),
+    ).find((button) => button.textContent?.trim() === "Aplicar…");
+    apply!.click();
+    await flushPromises();
+    expect(ipc).toHaveBeenCalledWith("review_operation", {
+      repoId: demoRepository.id,
+      expectedVersion: demoStatus.version,
+      action: {
+        kind: "applyStash",
+        version: "stash-list-v1",
+        position: 0,
+        restoreIndex: true,
+      },
+    });
+  });
+
+  it("saves a text conflict result before allowing it into the index", async () => {
+    const conflictStatus = {
+      ...demoStatus,
+      version: "conflict-1",
+      operation: "merge",
+      files: [
+        {
+          ...demoStatus.files[0]!,
+          index: null,
+          worktree: null,
+          conflict: true,
+          untracked: false,
+        },
+      ],
+    };
+    const savedStatus = { ...conflictStatus, version: "conflict-2" };
+    const resolvedStatus = {
+      ...conflictStatus,
+      version: "conflict-resolved",
+      operation: null,
+      files: [],
+    };
+    let saved = false;
+    ipc.mockImplementation(async (command, args) => {
+      if (command === "get_app_settings") return defaultSettings;
+      if (command === "open_repository") return demoRepository;
+      if (command === "get_status") return conflictStatus;
+      if (command === "list_commits") return demoHistory;
+      if (command === "get_diff")
+        return demoDiff(
+          (args as { request: Parameters<typeof demoDiff>[0] }).request,
+        );
+      if (command === "get_conflict")
+        return {
+          version: saved ? "conflict-2" : "conflict-1",
+          fileId: 0,
+          path: "src/tareas.ts",
+          kind: "text",
+          base: {
+            mode: "100644",
+            objectId: "base",
+            content: "base\n",
+            binary: false,
+          },
+          ours: {
+            mode: "100644",
+            objectId: "ours",
+            content: "ours\n",
+            binary: false,
+          },
+          theirs: {
+            mode: "100644",
+            objectId: "theirs",
+            content: "theirs\n",
+            binary: false,
+          },
+          result: saved ? "resolved\n" : "<<<<<<< ours\n",
+          resultRevision: saved ? "revision-2" : "revision-1",
+        };
+      if (command === "save_resolution") {
+        saved = true;
+        return savedStatus;
+      }
+      if (command === "mark_resolved") return resolvedStatus;
+      return fixtures.success;
+    });
+    app = mountApp();
+    get(".primary").click();
+    await flushPromises();
+    get('[aria-label="Conflicts"]').dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    await flushPromises();
+    expect(get(".conflict-editor").textContent).toContain("Base común");
+    const textarea = get<HTMLTextAreaElement>(".conflict-result textarea");
+    textarea.value = "resolved\n";
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+    get(".conflict-actions .control").click();
+    await flushPromises();
+    expect(ipc).toHaveBeenCalledWith("save_resolution", {
+      request: {
+        repoId: demoRepository.id,
+        expectedVersion: "conflict-1",
+        fileId: 0,
+        expectedRevision: "revision-1",
+        content: "resolved\n",
+      },
+    });
+    get(".conflict-actions .primary").click();
+    await flushPromises();
+    expect(ipc).toHaveBeenCalledWith("mark_resolved", {
+      request: {
+        repoId: demoRepository.id,
+        expectedVersion: "conflict-2",
+        fileId: 0,
+        expectedRevision: "revision-2",
+        deleted: false,
+      },
+    });
   });
 
   it("keeps the new repository when a previous read resolves later", async () => {

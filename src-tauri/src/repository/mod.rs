@@ -1,6 +1,14 @@
 mod collaboration;
+mod conflicts;
 mod diff;
 mod history;
+mod hunks;
+mod operations;
+mod stash;
+pub use conflicts::{choose_conflict_side, get_conflict, mark_resolved, save_resolution};
+pub use hunks::apply_hunk;
+pub use operations::{execute_operation, review_operation};
+pub use stash::{get_stash, list_stashes};
 mod identity;
 mod preferences;
 mod process;
@@ -45,6 +53,10 @@ pub enum Error {
     InvalidIdentity,
     NothingToCommit,
     Conflict,
+    LocalChanges,
+    Paused,
+    NoChanges,
+    Collision,
     AuthRequired,
     RemoteFailed,
     PushRejected,
@@ -68,6 +80,8 @@ pub struct StatusSnapshot {
     pub head: Option<String>,
     pub files: Vec<status::LocalFile>,
     pub index_bytes: Vec<u8>,
+    branch: Option<String>,
+    operation: Option<&'static str>,
 }
 
 pub struct Session {
@@ -75,7 +89,10 @@ pub struct Session {
     scope: Scope,
     git: Git,
     serial: AtomicU64,
+    review: Mutex<Option<operations::Pending>>,
+    stashes: Mutex<Option<stash::List>>,
     status: Mutex<Option<StatusSnapshot>>,
+    hunks: Mutex<[Option<hunks::Review>; 2]>,
     pub write: Arc<Mutex<()>>,
     collaboration: Mutex<Option<collaboration::Snapshot>>,
     last_fetch: Mutex<collaboration::FetchTimes>,
@@ -96,7 +113,10 @@ impl Session {
             scope,
             git: Git::new(slots),
             serial: AtomicU64::new(1),
+            review: Mutex::default(),
+            stashes: Mutex::default(),
             status: Mutex::new(None),
+            hunks: Mutex::default(),
             write: Arc::new(Mutex::new(())),
             collaboration: Mutex::new(None),
             last_fetch: Mutex::default(),
@@ -577,6 +597,7 @@ pub struct DiffRequest {
     version: String,
     file_id: usize,
     blocks: usize,
+    offset: Option<u64>,
 }
 
 #[tauri::command]
@@ -585,12 +606,13 @@ pub async fn get_diff(
     repos: State<'_, Repositories>,
     request: DiffRequest,
 ) -> Result<diff::Diff, Error> {
-    diff::read(
+    diff::page(
         &*repos.session(&window, &request.repo_id).await?,
         request.side,
         &request.version,
         request.file_id,
         request.blocks,
+        request.offset.unwrap_or_default(),
     )
     .await
 }
@@ -628,6 +650,79 @@ pub async fn unstage_files(
 ) -> Result<status::Status, Error> {
     let session = repos.session(&window, &request.repo_id).await?;
     mutate_files(&session, request, false).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscardWorktreeRequest {
+    repo_id: String,
+    expected_version: String,
+    file_id: usize,
+    revision: String,
+}
+
+#[tauri::command]
+pub async fn discard_worktree_change(
+    window: Window,
+    repos: State<'_, Repositories>,
+    request: DiscardWorktreeRequest,
+) -> Result<status::Status, Error> {
+    let session = repos.session(&window, &request.repo_id).await?;
+    discard_worktree(&session, request).await
+}
+
+async fn discard_worktree(
+    session: &Session,
+    request: DiscardWorktreeRequest,
+) -> Result<status::Status, Error> {
+    if request.revision.is_empty() {
+        return Err(Error::InvalidRequest);
+    }
+    let _write = session.write.lock().await;
+    let (previous, previous_index, previous_head) = {
+        let snapshot = session.status.lock().await;
+        let snapshot = snapshot
+            .as_ref()
+            .filter(|snapshot| snapshot.version == request.expected_version)
+            .ok_or(Error::StateChanged)?;
+        (
+            snapshot.files.clone(),
+            snapshot.index_version.clone(),
+            snapshot.head.clone(),
+        )
+    };
+    let current = status::read_locked(session).await?;
+    if current.index_version != previous_index || current.head != previous_head {
+        return Err(Error::StateChanged);
+    }
+    if current.operation.is_some() {
+        return Err(Error::Conflict);
+    }
+    let old = previous.get(request.file_id).ok_or(Error::InvalidRequest)?;
+    let file = current
+        .files
+        .get(request.file_id)
+        .filter(|file| same_file_state(old, file))
+        .ok_or(Error::StateChanged)?;
+    if file.conflict {
+        return Err(Error::Conflict);
+    }
+    if file.untracked || file.submodule || file.original.is_some() || file.worktree.is_none() {
+        return Err(Error::InvalidRequest);
+    }
+    if diff::worktree_revision(session, &file.raw, None).await? != request.revision {
+        return Err(Error::StateChanged);
+    }
+    let mut arguments = process::args(&["restore", "--worktree", "--"]);
+    arguments.push(native_path(&file.raw)?.into_os_string());
+    session.validate().await?;
+    check_write(
+        session
+            .git
+            .run_input(&session.scope.root, &arguments, &[], 1024, true)
+            .await?,
+    )?;
+    status::read_locked(session).await
 }
 
 async fn mutate_files(

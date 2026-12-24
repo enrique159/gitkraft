@@ -2,7 +2,7 @@
 
 [Guía principal](../../agents-instructions.md) · [Alcance](alcance.md) · [Pruebas](../ingenieria/pruebas.md)
 
-Secuencia propuesta, sin fechas comprometidas. H0, H1 y H2 están completados en macOS arm64. H3 está en verificación y H4 y H5 están pendientes. Cada uno añade un recorrido completo desde la interfaz hasta Git. Las mejoras de seguridad, accesibilidad y consumo forman parte de cada entrega.
+Secuencia propuesta, sin fechas comprometidas. H0 a H4 están completados en macOS arm64 y H5 está pendiente. Cada uno añade un recorrido completo desde la interfaz hasta Git. Las mejoras de seguridad, accesibilidad y consumo forman parte de cada entrega.
 
 ## H0 · Base ejecutable
 
@@ -44,19 +44,27 @@ Secuencia propuesta, sin fechas comprometidas. H0, H1 y H2 están completados en
 
 ## H3 · Colaboración habitual
 
-**Implementado en macOS arm64 y pendiente de cerrar la verificación de autenticación.** El [paquete de escritorio](../ingenieria/pruebas.md#paquete-de-escritorio-de-h3) ya pasó el recorrido de colaboración con un remoto local.
+**Cerrado el 23 de diciembre de 2026 para macOS arm64.** El [paquete de escritorio](../ingenieria/pruebas.md#paquete-de-escritorio-de-h3) pasó el recorrido de colaboración con Git real y las pruebas de acceso por HTTPS y SSH.
 
 - [x] Crear, cambiar, renombrar y eliminar ramas locales. Configurar su seguimiento, gestionar etiquetas locales y publicar una etiqueta elegida.
 - [x] Configurar remotos y clonar. La aplicación admite HTTPS, SSH y rutas locales absolutas.
 - [x] Obtener cambios, integrar mediante avance directo y publicar, explicando divergencias y rechazos.
 - [x] Buscar en el historial disponible y comparar dos revisiones. La búsqueda usa los commits alcanzables desde las referencias conocidas y una paginación independiente del grafo.
-- [ ] Completar la matriz de autenticación HTTPS y SSH en el paquete nativo, con credenciales configuradas y sin acceso. El recorrido con Git real y remoto local, teclado, temas y las [medidas iniciales](../ingenieria/rendimiento.md#medidas-iniciales-de-h3) están registrados.
+- [x] Completar la matriz de autenticación HTTPS y SSH en el paquete nativo con remotos de prueba, tanto con acceso válido como rechazado. Consultar también las [medidas iniciales](../ingenieria/rendimiento.md#medidas-iniciales-de-h3).
 - **Salida verificada con remoto local.** Dos clones de prueba intercambian commits y una etiqueta. Si divergen, la aplicación explica por qué no puede avanzar directamente. Ante un rechazo al publicar, conserva el trabajo y ofrece inspeccionar las diferencias.
 
 ## H4 · Integración y recuperación cotidiana
 
-- Preparar fragmentos, descartar cambios con vista previa, administrar stash y ejecutar merge, rebase, cherry-pick, revert y amend.
-- **Salida.** Resolver un conflicto de texto y continuar. En otra prueba, cerrar y volver a abrir durante un rebase y abortarlo tras revisar el efecto. Verificar además un conflicto binario, un fragmento obsoleto y una operación con cambios previos.
+**Cerrado el 24 de diciembre de 2026 para macOS arm64.** Las seis fases funcionales y el recorrido de salida pasaron en el paquete de escritorio, incluidos conflictos de texto y binarios, rebase interrumpido, fragmento obsoleto, bloqueo por cambios locales, teclado y ambos temas. La evidencia está en [pruebas](../ingenieria/pruebas.md#paquete-de-escritorio-de-h4). El descarte por archivo y sus límites se detallan en [flujos](flujos.md#descartar-un-cambio-pendiente).
+
+- [x] H4.1 · Preparar, retirar y descartar fragmentos de texto ligados a la vista exacta; ampliar la lectura de archivos grandes en ventanas y bloquear acciones sobre diffs incompletos.
+- [x] H4.2 · Crear, inspeccionar, aplicar y eliminar stashes. Incluir archivos sin seguimiento solo al activar la casilla y restaurar staged y unstaged por separado de forma predeterminada.
+- [x] H4.3 · Editar y guardar el resultado de conflictos de texto, elegir una versión completa de conflictos binarios y marcar la resolución en el índice por separado.
+- [x] H4.4 · Revisar merge y rebase, bloquear la integración con cambios rastreados sin guardar, detectar colisiones y continuar o abortar operaciones interrumpidas.
+- [x] H4.5 · Revisar cherry-pick, revert y amend. Permitir en amend cambiar el mensaje y añadir cambios staged de forma independiente.
+- [x] H4.6 · Añadir pruebas Rust con Git real y pruebas de interfaz para fragmentos, stash, resolución de texto y revisión antes de escribir.
+- [x] Completar la comprobación de salida en el paquete de escritorio, incluidos conflictos binarios, foco/teclado y temas claro y oscuro.
+- **Salida verificada.** Se resolvió un conflicto de texto y se continuó; se reabrió la aplicación durante un rebase y se abortó después de revisar el efecto. También pasaron los casos de conflicto binario, fragmento obsoleto y operación con cambios previos.
 
 ## H5 · Operaciones avanzadas y distribución estable
 

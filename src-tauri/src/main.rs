@@ -6,11 +6,14 @@ mod git;
 mod repository;
 
 use repository::{
-    clear_recent_repositories, clone_repository, close_repository, collaboration_state,
-    compare_revisions, create_commit, get_app_settings, get_commit, get_diff, get_status,
-    initialize_repository, list_commits, open_recent_repository, open_repository, preview_exchange,
-    remove_recent_repository, search_history, set_global_identity, set_remember_repositories,
-    stage_files, unstage_files, update_collaboration,
+    apply_hunk, choose_conflict_side, clear_recent_repositories, clone_repository,
+    close_repository, collaboration_state, compare_revisions, create_commit,
+    discard_worktree_change, execute_operation, get_app_settings, get_commit, get_conflict,
+    get_diff, get_stash, get_status, initialize_repository, list_commits, list_stashes,
+    mark_resolved, open_recent_repository, open_repository, preview_exchange,
+    remove_recent_repository, review_operation, save_resolution, search_history,
+    set_global_identity, set_remember_repositories, stage_files, unstage_files,
+    update_collaboration,
 };
 
 #[tauri::command]
@@ -43,6 +46,16 @@ fn main() {
             get_diff,
             stage_files,
             unstage_files,
+            discard_worktree_change,
+            apply_hunk,
+            choose_conflict_side,
+            list_stashes,
+            get_stash,
+            review_operation,
+            execute_operation,
+            get_conflict,
+            save_resolution,
+            mark_resolved,
             clone_repository,
             collaboration_state,
             update_collaboration,

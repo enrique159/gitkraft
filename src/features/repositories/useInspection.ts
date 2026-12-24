@@ -14,6 +14,8 @@ import {
   repositoryError,
   stageFiles,
   unstageFiles,
+  discardWorktreeChange as discardWorktreeChangeRequest,
+  applyHunk as applyHunkRequest,
   createCommit as createLocalCommit,
   type Commit,
   type Diff,
@@ -47,7 +49,9 @@ export const endpoints: Record<LocalSide, [string, string]> = {
 };
 
 export function useInspection(repoId: string, isOpening: () => boolean) {
-  const view = ref<"changes" | "history" | "collaboration">("changes");
+  const view = ref<"changes" | "history" | "collaboration" | "recovery">(
+    "changes",
+  );
   const status = shallowRef<Status>();
   const statusBusy = ref(false);
   const statusError = ref("");
@@ -229,6 +233,64 @@ export function useInspection(repoId: string, isOpening: () => boolean) {
     }
   }
 
+  async function discardWorktreeChange(
+    fileId: number,
+    revision: string,
+    expectedVersion: string,
+  ) {
+    if (!status.value || mutationBusy.value || createBusy.value) return false;
+    mutationBusy.value = true;
+    mutationError.value = "";
+    try {
+      const next = await discardWorktreeChangeRequest(
+        repoId,
+        expectedVersion,
+        fileId,
+        revision,
+      );
+      if (!active) return false;
+      status.value = next;
+      statusAt.value = new Date();
+      reselectLocal();
+      return true;
+    } catch (error) {
+      mutationError.value = repositoryError(
+        error,
+        "No se pudo descartar el cambio. El estado se ha vuelto a consultar.",
+      );
+      await readStatus();
+      return false;
+    } finally {
+      mutationBusy.value = false;
+    }
+  }
+
+  async function applyHunk(
+    hunkId: string,
+    action: "stage" | "unstage" | "discard",
+  ) {
+    if (!status.value || mutationBusy.value || createBusy.value) return false;
+    mutationBusy.value = true;
+    mutationError.value = "";
+    try {
+      const next = await applyHunkRequest(repoId, hunkId, action);
+      if (!active) return false;
+      status.value = next;
+      statusAt.value = new Date();
+      reselectLocal();
+      return true;
+    } catch (error) {
+      mutationError.value = repositoryError(
+        error,
+        "No se pudo actualizar el fragmento. El estado se ha vuelto a consultar.",
+      );
+      await readStatus();
+      return false;
+    } finally {
+      mutationBusy.value = false;
+    }
+  }
+
   async function changeGroup(side: "index" | "worktree" | "untracked") {
     if (
       !status.value ||
@@ -377,11 +439,41 @@ export function useInspection(repoId: string, isOpening: () => boolean) {
     const sequence = ++diffSequence;
     diffError.value = "";
     diffBusy.value = true;
-    const requested = append ? blocks + 1 : 1;
+    const previous = diff.value;
+    const pageOffset = append && blocks >= 4 ? (previous?.nextOffset ?? 0) : 0;
+    const requested = append && pageOffset === 0 ? blocks + 1 : 4;
+    if (append && previous && previous.text.length >= 16 * 1024 * 1024) {
+      diff.value = { ...previous, canExpand: false, truncated: true };
+      diffBusy.value = false;
+      return;
+    }
     try {
-      const value = await getDiff({ ...request, blocks: requested });
+      const value = await getDiff({
+        ...request,
+        blocks: requested,
+        ...(pageOffset ? { offset: pageOffset } : {}),
+      });
       if (active && sequence === diffSequence) {
-        diff.value = value;
+        if (pageOffset > 0 && previous) {
+          const combined = previous.text + value.text;
+          const limit = 16 * 1024 * 1024;
+          const reachedLimit = combined.length >= limit;
+          const text = reachedLimit
+            ? combined.slice(0, combined.lastIndexOf("\n", limit) + 1)
+            : combined;
+          const canExpand = value.canExpand && !reachedLimit;
+          diff.value = {
+            ...value,
+            text,
+            offset: 0,
+            exact: false,
+            truncated: canExpand || value.canExpand,
+            canExpand,
+            hunks: [],
+          };
+        } else {
+          diff.value = value;
+        }
         blocks = requested;
       }
     } catch (error) {
@@ -402,6 +494,11 @@ export function useInspection(repoId: string, isOpening: () => boolean) {
   function refresh() {
     void readStatus();
     void readHistory();
+  }
+  function acceptStatus(value: Status) {
+    status.value = value;
+    statusAt.value = new Date();
+    reselectLocal();
   }
   function focus() {
     if (!isOpening()) refresh();
@@ -442,6 +539,7 @@ export function useInspection(repoId: string, isOpening: () => boolean) {
     diffBusy,
     diffError,
     refresh,
+    acceptStatus,
     readHistory,
     historyAnchor,
     readCommit,
@@ -462,6 +560,8 @@ export function useInspection(repoId: string, isOpening: () => boolean) {
       changeFiles(fileId, revision, true),
     unstageFile: (fileId: number, revision: string | null) =>
       changeFiles(fileId, revision, false),
+    discardWorktreeChange,
+    applyHunk,
     changeGroup,
     createCommit,
     preview,

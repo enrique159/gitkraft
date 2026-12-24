@@ -23,9 +23,9 @@ Una barra superior conserva el contexto de trabajo. La columna izquierda permite
 
 Ejemplo del alcance completo. Mostrar únicamente funciones implementadas. «Cambios 3» cuenta rutas únicas. El mismo archivo tiene una versión preparada y otra pendiente. Al elegir Historial, la lista pasa a ser el [grafo](grafo.md) y el inspector muestra el commit, sus padres y los archivos modificados.
 
-En la vista Cambios, el área de archivos se desplaza por separado y el compositor del commit permanece anclado al borde inferior de la columna. Las listas largas crecen para aprovechar el espacio libre hasta el compositor. Mantenerlo compacto para reservar más espacio visible a los archivos.
+En la vista Cambios, Conflicts, Staged, Unstaged y Untracked comparten un único desplazamiento en el área de archivos. Las secciones mantienen su altura natural y sus listas no tienen scroll propio. El compositor del commit permanece anclado al borde inferior de la columna; mantenerlo compacto para reservar más espacio visible a los archivos.
 
-El compositor ocupa el ancho de la columna hasta sus bordes. Su control lo contrae en una barra horizontal y vuelve a expandirlo sin perder el mensaje. La última actualización se muestra en la cabecera y el campo indica su propósito dentro del propio cuadro.
+El compositor ocupa el ancho de la columna hasta sus bordes. Su control lo contrae en una barra horizontal y vuelve a expandirlo sin perder el mensaje. La hora de actualización se muestra con bajo énfasis, alineada a la derecha junto al control de contraer. El campo indica su propósito dentro del propio cuadro.
 
 En escritorio, la barra del repositorio muestra la rama actual junto al nombre del repositorio. El botón abre un selector con las ramas locales, un filtro por nombre y un resumen del último commit de cada rama. La rama actual aparece primero y el resto se ordena por fecha del commit. Las flechas recorren el listado, Intro selecciona y Esc devuelve el foco al botón.
 
@@ -44,7 +44,7 @@ Consultar Git al entrar en Colaboración. Si falla la consulta, mostrar el error
 - Reservar el contraste más alto para la selección, el código y la acción principal del panel. Evitar que una acción remota compita con «Confirmar» mientras se revisa el índice.
 - Partir de superficies neutras, divisores finos, un color de acento y una escala de espaciado de 4, 8, 12, 16 y 24 px. Definir variables por función, por ejemplo `--surface-panel`, `--text-muted`, `--focus-ring` y `--diff-added-bg`. Ajustar por tema.
 - Usar tipografía del sistema para controles y monoespaciada para código, identificadores y alineación numérica. Dar más espacio al nombre de archivo que a la ruta. Permitir consultar y copiar la ruta completa.
-- Usar la terminología de Git en inglés, como «Staged», «Unstaged», «Untracked», «stage», «unstage», «index» y «working tree». Mantener las explicaciones en español. Los botones de icono tienen nombre accesible y muestran su acción al pasar el puntero o recibir foco. Expresar estados mediante símbolos y texto además de color.
+- Usar la terminología de Git en inglés, como «Staged», «Unstaged», «Untracked», «stage», «unstage», «index» y «working tree». Mantener las explicaciones en español. Los botones de icono tienen nombre accesible y muestran su acción al pasar el puntero o recibir foco. Las teclas de atajo mantienen contraste legible en ambos temas. Expresar estados mediante símbolos y texto además de color.
 - Usar transiciones breves solo cuando aclaren un cambio de contexto. Suspenderlas al solicitar movimiento reducido. Evitar animaciones continuas en reposo.
 - En ventanas pequeñas, contraer primero la navegación y pasar el inspector a una vista con «Volver». Conservar posición de desplazamiento y foco. En ventanas amplias permitir el [diff lado a lado](diff.md).
 

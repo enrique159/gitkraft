@@ -87,6 +87,13 @@ fn fixture_identity() -> identity::Identity {
     identity::Identity::new("GitKraft Fixture".into(), "fixture@example.invalid".into()).unwrap()
 }
 
+fn operation_token(preview: &operations::Preview) -> String {
+    serde_json::to_value(preview).unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
 #[test]
 fn empty_repository_and_untracked_preview() {
     tauri::async_runtime::block_on(async {
@@ -445,6 +452,103 @@ fn stage_revalidates_the_reviewed_worktree_and_unstage_preserves_disk() {
         };
         assert_eq!((file.index, file.worktree), (None, Some('M')));
         assert_eq!(fs::read(fixture.0.join("file")).unwrap(), b"version C\n");
+    });
+}
+
+#[test]
+fn discard_restores_the_worktree_from_the_index_and_rejects_stale_previews() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        fixture.write("file", b"base\n");
+        fixture.git(&["add", "file"]);
+        fixture.git(&["commit", "-m", "Base"]);
+        fixture.write("file", b"prepared\n");
+        fixture.git(&["add", "file"]);
+        fixture.write("file", b"pending\n");
+        let session = fixture.open().await;
+        let reviewed = status::read(&session).await.unwrap();
+        let [file] = reviewed.files.as_slice() else {
+            panic!("expected one partially staged path")
+        };
+        assert_eq!((file.index, file.worktree), (Some('M'), Some('M')));
+        let preview = diff::read(
+            &session,
+            diff::Side::Worktree,
+            &reviewed.version,
+            file.id,
+            1,
+        )
+        .await
+        .unwrap();
+        let revision = preview.revision.unwrap();
+
+        fixture.write("file", b"changed after review\n");
+        let stale = discard_worktree(
+            &session,
+            DiscardWorktreeRequest {
+                repo_id: session.id.clone(),
+                expected_version: reviewed.version,
+                file_id: file.id,
+                revision: revision.clone(),
+            },
+        )
+        .await;
+        assert_eq!(stale.err(), Some(Error::StateChanged));
+        assert_eq!(
+            fs::read(fixture.0.join("file")).unwrap(),
+            b"changed after review\n"
+        );
+        assert_eq!(fixture.git(&["show", ":file"]), "prepared\n");
+
+        let current = status::read(&session).await.unwrap();
+        let [file] = current.files.as_slice() else {
+            panic!("expected the changed path")
+        };
+        let preview = diff::read(&session, diff::Side::Worktree, &current.version, file.id, 1)
+            .await
+            .unwrap();
+        let status = discard_worktree(
+            &session,
+            DiscardWorktreeRequest {
+                repo_id: session.id.clone(),
+                expected_version: current.version,
+                file_id: file.id,
+                revision: preview.revision.unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(fs::read(fixture.0.join("file")).unwrap(), b"prepared\n");
+        assert_eq!(fixture.git(&["show", ":file"]), "prepared\n");
+        let [file] = status.files.as_slice() else {
+            panic!("expected the staged version to remain")
+        };
+        assert_eq!((file.index, file.worktree), (Some('M'), None));
+
+        fixture.write("untracked", b"keep me\n");
+        let current = status::read(&session).await.unwrap();
+        let file = current.files.iter().find(|file| file.untracked).unwrap();
+        let preview = diff::read(
+            &session,
+            diff::Side::Untracked,
+            &current.version,
+            file.id,
+            1,
+        )
+        .await
+        .unwrap();
+        let rejected = discard_worktree(
+            &session,
+            DiscardWorktreeRequest {
+                repo_id: session.id.clone(),
+                expected_version: current.version,
+                file_id: file.id,
+                revision: preview.revision.unwrap(),
+            },
+        )
+        .await;
+        assert_eq!(rejected.err(), Some(Error::InvalidRequest));
+        assert_eq!(fs::read(fixture.0.join("untracked")).unwrap(), b"keep me\n");
     });
 }
 
@@ -883,5 +987,703 @@ fn searches_beyond_graph_page_and_compares_in_both_directions() {
             assert!(patch.lines().any(|line| line == removed));
             assert!(patch.lines().any(|line| line == added));
         }
+    });
+}
+
+#[test]
+fn applies_only_the_reviewed_text_hunk_and_rejects_a_stale_review() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        let base = (1..=30).map(|n| format!("line {n}\n")).collect::<String>();
+        fixture.write("file.txt", base.as_bytes());
+        fixture.git(&["add", "file.txt"]);
+        fixture.git(&["commit", "-m", "base"]);
+        let mut changed = base.lines().map(str::to_owned).collect::<Vec<_>>();
+        changed[1] = "first change".into();
+        changed[27] = "second change".into();
+        fixture.write("file.txt", format!("{}\n", changed.join("\n")).as_bytes());
+        let session = fixture.open().await;
+        let state = status::read(&session).await.unwrap();
+        let review = diff::read(&session, diff::Side::Worktree, &state.version, 0, 1)
+            .await
+            .unwrap();
+        assert_eq!(review.hunks.len(), 2, "separated edits form two hunks");
+        let selected = review.hunks[0].id.clone();
+        hunks::apply(&session, &selected, hunks::Action::Stage)
+            .await
+            .unwrap();
+        let staged = fixture.git(&["show", ":file.txt"]);
+        let working = fs::read_to_string(fixture.0.join("file.txt")).unwrap();
+        assert!(staged.contains("first change"));
+        assert!(!staged.contains("second change"));
+        assert!(working.contains("second change"));
+
+        let mixed = status::read(&session).await.unwrap();
+        let staged_diff = diff::read(&session, diff::Side::Index, &mixed.version, 0, 1)
+            .await
+            .unwrap();
+        assert_eq!(staged_diff.hunks.len(), 1);
+        hunks::apply(&session, &staged_diff.hunks[0].id, hunks::Action::Unstage)
+            .await
+            .unwrap();
+        assert!(fixture
+            .git(&["diff", "--cached", "--", "file.txt"])
+            .is_empty());
+        assert!(fixture
+            .git(&["diff", "--", "file.txt"])
+            .contains("first change"));
+
+        let pending = status::read(&session).await.unwrap();
+        let pending_diff = diff::read(&session, diff::Side::Worktree, &pending.version, 0, 1)
+            .await
+            .unwrap();
+        assert_eq!(pending_diff.hunks.len(), 2);
+        hunks::apply(&session, &pending_diff.hunks[0].id, hunks::Action::Discard)
+            .await
+            .unwrap();
+        let after_discard = fs::read_to_string(fixture.0.join("file.txt")).unwrap();
+        assert!(!after_discard.contains("first change"));
+        assert!(after_discard.contains("second change"));
+
+        let current = status::read(&session).await.unwrap();
+        let index_before_stale = fixture.git(&["show", ":file.txt"]);
+        let review = diff::read(&session, diff::Side::Worktree, &current.version, 0, 1)
+            .await
+            .unwrap();
+        let stale = review.hunks[0].id.clone();
+        fixture.write("file.txt", b"external update\n");
+        assert_eq!(
+            hunks::apply(&session, &stale, hunks::Action::Stage)
+                .await
+                .err(),
+            Some(Error::StateChanged)
+        );
+        assert_eq!(fixture.git(&["show", ":file.txt"]), index_before_stale);
+        assert_eq!(
+            fs::read(fixture.0.join("file.txt")).unwrap(),
+            b"external update\n"
+        );
+    });
+}
+
+#[test]
+fn pages_large_untracked_text_without_gaps_or_duplicate_bytes() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        let content = (0..18_000)
+            .map(|n| format!("line-{n:05}-abcdefghijklmnopqrstuvwxyz0123456789\n"))
+            .collect::<String>();
+        fixture.write("large.txt", content.as_bytes());
+        let session = fixture.open().await;
+        let state = status::read(&session).await.unwrap();
+        let first = diff::read(&session, diff::Side::Untracked, &state.version, 0, 1)
+            .await
+            .unwrap();
+        assert!(first.can_expand);
+        assert!(first.truncated);
+        let mut combined = first.text;
+        let mut offset = first.next_offset.unwrap();
+        let mut pages = 1;
+        loop {
+            let page = diff::page(
+                &session,
+                diff::Side::Untracked,
+                &state.version,
+                0,
+                1,
+                offset,
+            )
+            .await
+            .unwrap();
+            combined.push_str(&page.text);
+            pages += 1;
+            if !page.can_expand {
+                break;
+            }
+            offset = page.next_offset.unwrap();
+        }
+        assert!(pages > 1);
+        assert_eq!(combined, content);
+    });
+}
+
+#[test]
+fn stash_review_restores_staged_and_unstaged_separately_and_drop_is_explicit() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        fixture.write("file.txt", b"base\n");
+        fixture.git(&["add", "file.txt"]);
+        fixture.git(&["commit", "-m", "base"]);
+        fixture.write("file.txt", b"staged\n");
+        fixture.git(&["add", "file.txt"]);
+        fixture.write("file.txt", b"working\n");
+        fixture.write("new.txt", b"untracked\n");
+        let session = fixture.open().await;
+        let state = status::read(&session).await.unwrap();
+        let preview = operations::review(
+            &session,
+            state.version,
+            operations::Action::SaveStash {
+                message: "reviewed stash".into(),
+                include_untracked: false,
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        assert!(serde_json::to_value(&preview).unwrap()["excluded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|path| path == "new.txt"));
+        let clean = operations::execute(&session, &operation_token(&preview))
+            .await
+            .unwrap();
+        assert!(clean.files.iter().all(|file| file.untracked));
+        assert_eq!(fs::read(fixture.0.join("new.txt")).unwrap(), b"untracked\n");
+        let list = stash::list(&session).await.unwrap();
+        assert_eq!(list.entries.len(), 1);
+        let detail = stash::detail(&session, &list.entries[0].id).await.unwrap();
+        let detail = serde_json::to_value(&detail).unwrap();
+        assert!(detail[0]["content"].as_str().unwrap().contains("staged"));
+        assert!(detail[1]["content"].as_str().unwrap().contains("working"));
+
+        let apply = operations::review(
+            &session,
+            clean.version,
+            operations::Action::ApplyStash {
+                version: list.version.clone(),
+                position: 0,
+                restore_index: true,
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        let restored = operations::execute(&session, &operation_token(&apply))
+            .await
+            .unwrap();
+        assert!(fixture
+            .git(&["diff", "--cached", "--", "file.txt"])
+            .contains("+staged"));
+        assert!(fixture
+            .git(&["diff", "--", "file.txt"])
+            .contains("+working"));
+        let updated_list = stash::list(&session).await.unwrap();
+        let drop = operations::review(
+            &session,
+            restored.version,
+            operations::Action::DropStash {
+                version: updated_list.version,
+                position: 0,
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        operations::execute(&session, &operation_token(&drop))
+            .await
+            .unwrap();
+        assert!(stash::list(&session).await.unwrap().entries.is_empty());
+    });
+}
+
+#[test]
+fn stash_can_include_untracked_files_when_explicitly_requested() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        fixture.write("tracked.txt", b"base\n");
+        fixture.git(&["add", "tracked.txt"]);
+        fixture.git(&["commit", "-m", "base"]);
+        fixture.write("new.txt", b"new file\n");
+        let session = fixture.open().await;
+        let state = status::read(&session).await.unwrap();
+        let preview = operations::review(
+            &session,
+            state.version,
+            operations::Action::SaveStash {
+                message: "include new files".into(),
+                include_untracked: true,
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        operations::execute(&session, &operation_token(&preview))
+            .await
+            .unwrap();
+        assert!(!fixture.0.join("new.txt").exists());
+        let list = stash::list(&session).await.unwrap();
+        let detail =
+            serde_json::to_value(stash::detail(&session, &list.entries[0].id).await.unwrap())
+                .unwrap();
+        assert_eq!(detail.as_array().unwrap().len(), 3);
+        assert!(detail[2]["content"].as_str().unwrap().contains("new file"));
+    });
+}
+
+#[test]
+fn merge_review_combines_diverged_branches_and_local_changes_block_integration() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        fixture.write("base.txt", b"base\n");
+        fixture.git(&["add", "base.txt"]);
+        fixture.git(&["commit", "-m", "base"]);
+        fixture.git(&["branch", "side"]);
+        fixture.write("main.txt", b"main\n");
+        fixture.git(&["add", "main.txt"]);
+        fixture.git(&["commit", "-m", "main"]);
+        fixture.git(&["checkout", "side"]);
+        fixture.write("side.txt", b"side\n");
+        fixture.git(&["add", "side.txt"]);
+        fixture.git(&["commit", "-m", "side"]);
+        fixture.git(&["checkout", "main"]);
+        let target = fixture
+            .git(&["rev-parse", "refs/heads/side"])
+            .trim()
+            .to_owned();
+        let session = fixture.open().await;
+        fixture.write("base.txt", b"local pending\n");
+        let changed = status::read(&session).await.unwrap();
+        assert_eq!(
+            operations::review(
+                &session,
+                changed.version.clone(),
+                operations::Action::Merge {
+                    source: "refs/heads/side".into(),
+                    id: target.clone()
+                },
+                fixture_identity(),
+            )
+            .await
+            .err(),
+            Some(Error::LocalChanges)
+        );
+        fixture.git(&["checkout", "--", "base.txt"]);
+        let state = status::read(&session).await.unwrap();
+        let preview = operations::review(
+            &session,
+            state.version,
+            operations::Action::Merge {
+                source: "refs/heads/side".into(),
+                id: target,
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        let details = serde_json::to_value(&preview).unwrap();
+        assert!(!details["incoming"].as_array().unwrap().is_empty());
+        assert!(!details["outgoing"].as_array().unwrap().is_empty());
+        let merged = operations::execute(&session, &operation_token(&preview))
+            .await
+            .unwrap();
+        assert_eq!(merged.operation, None);
+        assert_eq!(
+            fixture
+                .git(&["rev-list", "--parents", "-n", "1", "HEAD"])
+                .trim()
+                .split(' ')
+                .count(),
+            3
+        );
+    });
+}
+
+#[test]
+fn rebase_pause_can_be_reopened_resolved_and_continued() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        fixture.write("file.txt", b"base\n");
+        fixture.git(&["add", "file.txt"]);
+        fixture.git(&["commit", "-m", "base"]);
+        fixture.git(&["branch", "topic"]);
+        fixture.git(&["checkout", "topic"]);
+        fixture.write("file.txt", b"topic\n");
+        fixture.git(&["commit", "-am", "topic"]);
+        fixture.git(&["checkout", "main"]);
+        fixture.write("file.txt", b"main\n");
+        fixture.git(&["commit", "-am", "main"]);
+        let target = fixture
+            .git(&["rev-parse", "refs/heads/topic"])
+            .trim()
+            .to_owned();
+        let session = fixture.open().await;
+        let state = status::read(&session).await.unwrap();
+        let preview = operations::review(
+            &session,
+            state.version,
+            operations::Action::Rebase {
+                source: "refs/heads/topic".into(),
+                id: target,
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            operations::execute(&session, &operation_token(&preview))
+                .await
+                .err(),
+            Some(Error::Paused)
+        );
+        let paused = status::read(&session).await.unwrap();
+        assert_eq!(paused.operation, Some("rebase"));
+        let file_id = paused.files.iter().find(|file| file.conflict).unwrap().id;
+        let conflict = conflicts::inspect(&session, &paused.version, file_id)
+            .await
+            .unwrap();
+        assert_eq!(conflict.kind, "text");
+        assert!(conflict.base.is_some() && conflict.ours.is_some() && conflict.theirs.is_some());
+        fixture.write("file.txt", b"external update\n");
+        let stale_save = conflicts::save_locked(
+            &session,
+            &conflicts::ResolutionRequest {
+                repo_id: "fixture".into(),
+                expected_version: paused.version.clone(),
+                file_id,
+                expected_revision: conflict.result_revision.clone(),
+                content: "must not overwrite\n".into(),
+            },
+        )
+        .await;
+        assert_eq!(stale_save.err(), Some(Error::StateChanged));
+        assert_eq!(
+            fs::read(fixture.0.join("file.txt")).unwrap(),
+            b"external update\n"
+        );
+        let updated_status = status::read(&session).await.unwrap();
+        let fresh_conflict = conflicts::inspect(&session, &updated_status.version, file_id)
+            .await
+            .unwrap();
+        let saved = conflicts::save_locked(
+            &session,
+            &conflicts::ResolutionRequest {
+                repo_id: "fixture".into(),
+                expected_version: updated_status.version,
+                file_id,
+                expected_revision: fresh_conflict.result_revision,
+                content: "resolved\n".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(saved.files.iter().any(|file| file.conflict));
+        let updated_conflict = conflicts::inspect(&session, &saved.version, file_id)
+            .await
+            .unwrap();
+        assert_eq!(updated_conflict.result, "resolved\n");
+        let resolved = conflicts::mark_locked(
+            &session,
+            &conflicts::MarkRequest {
+                repo_id: "fixture".into(),
+                expected_version: saved.version,
+                file_id,
+                expected_revision: updated_conflict.result_revision,
+                deleted: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(resolved.files.iter().all(|file| !file.conflict));
+        let resume = operations::review(
+            &session,
+            resolved.version,
+            operations::Action::Continue,
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        let finished = operations::execute(&session, &operation_token(&resume))
+            .await
+            .unwrap();
+        assert_eq!(finished.operation, None);
+        assert_eq!(fixture.git(&["show", "HEAD:file.txt"]), "resolved\n");
+    });
+}
+
+#[test]
+fn binary_conflict_can_select_a_complete_side_before_rebase_continues() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        fixture.write("file.bin", &[0, 1, 2]);
+        fixture.git(&["add", "file.bin"]);
+        fixture.git(&["commit", "-m", "base"]);
+        fixture.git(&["branch", "topic"]);
+        fixture.git(&["checkout", "topic"]);
+        fixture.write("file.bin", &[0, 2, 3]);
+        fixture.git(&["commit", "-am", "topic binary"]);
+        fixture.git(&["checkout", "main"]);
+        fixture.write("file.bin", &[0, 3, 4]);
+        fixture.git(&["commit", "-am", "main binary"]);
+        let target = fixture
+            .git(&["rev-parse", "refs/heads/topic"])
+            .trim()
+            .to_owned();
+        let session = fixture.open().await;
+        let state = status::read(&session).await.unwrap();
+        let rebase = operations::review(
+            &session,
+            state.version,
+            operations::Action::Rebase {
+                source: "refs/heads/topic".into(),
+                id: target,
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            operations::execute(&session, &operation_token(&rebase))
+                .await
+                .err(),
+            Some(Error::Paused)
+        );
+        let paused = status::read(&session).await.unwrap();
+        let file_id = paused.files.iter().find(|file| file.conflict).unwrap().id;
+        let view = conflicts::inspect(&session, &paused.version, file_id)
+            .await
+            .unwrap();
+        assert_eq!(view.kind, "binary");
+        let chosen = conflicts::choose_locked(
+            &session,
+            &conflicts::ChooseRequest {
+                repo_id: "fixture".into(),
+                expected_version: paused.version,
+                file_id,
+                expected_revision: view.result_revision,
+                side: "theirs".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(fs::read(fixture.0.join("file.bin")).unwrap(), [0, 3, 4]);
+        let chosen_view = conflicts::inspect(&session, &chosen.version, file_id)
+            .await
+            .unwrap();
+        let resolved = conflicts::mark_locked(
+            &session,
+            &conflicts::MarkRequest {
+                repo_id: "fixture".into(),
+                expected_version: chosen.version,
+                file_id,
+                expected_revision: chosen_view.result_revision,
+                deleted: false,
+            },
+        )
+        .await
+        .unwrap();
+        let resume = operations::review(
+            &session,
+            resolved.version,
+            operations::Action::Continue,
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        let finished = operations::execute(&session, &operation_token(&resume))
+            .await
+            .unwrap();
+        assert_eq!(finished.operation, None);
+    });
+}
+
+#[test]
+fn rebase_can_be_reopened_and_aborted_after_reviewing_the_return() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        fixture.write("file.txt", b"base\n");
+        fixture.git(&["add", "file.txt"]);
+        fixture.git(&["commit", "-m", "base"]);
+        fixture.git(&["branch", "topic"]);
+        fixture.git(&["checkout", "topic"]);
+        fixture.write("file.txt", b"topic\n");
+        fixture.git(&["commit", "-am", "topic"]);
+        fixture.git(&["checkout", "main"]);
+        fixture.write("file.txt", b"main\n");
+        fixture.git(&["commit", "-am", "main"]);
+        let original = fixture.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        let target = fixture
+            .git(&["rev-parse", "refs/heads/topic"])
+            .trim()
+            .to_owned();
+        let session = fixture.open().await;
+        let state = status::read(&session).await.unwrap();
+        let start = operations::review(
+            &session,
+            state.version,
+            operations::Action::Rebase {
+                source: "refs/heads/topic".into(),
+                id: target,
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            operations::execute(&session, &operation_token(&start))
+                .await
+                .err(),
+            Some(Error::Paused)
+        );
+        drop(session);
+
+        let reopened = fixture.open().await;
+        let state = status::read(&reopened).await.unwrap();
+        assert_eq!(state.operation, Some("rebase"));
+        let abort = operations::review(
+            &reopened,
+            state.version,
+            operations::Action::Abort,
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        let preview = serde_json::to_value(&abort).unwrap();
+        assert!(preview["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|section| section["title"] == "Vuelta al punto de partida"));
+        let returned = operations::execute(&reopened, &operation_token(&abort))
+            .await
+            .unwrap();
+        assert_eq!(returned.operation, None);
+        assert_eq!(returned.head.as_deref(), Some(original.as_str()));
+        assert_eq!(fixture.git(&["show", "HEAD:file.txt"]), "main\n");
+    });
+}
+
+#[test]
+fn cherry_pick_revert_and_amend_keep_message_and_index_choices_independent() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        fixture.write("base.txt", b"base\n");
+        fixture.git(&["add", "base.txt"]);
+        fixture.git(&["commit", "-m", "base"]);
+        let base = fixture.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        fixture.git(&["branch", "feature"]);
+        fixture.git(&["checkout", "feature"]);
+        fixture.write("feature.txt", b"feature\n");
+        fixture.git(&["add", "feature.txt"]);
+        fixture.git(&["commit", "-m", "feature change"]);
+        let feature = fixture.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        fixture.git(&["checkout", "main"]);
+        let session = fixture.open().await;
+        let state = status::read(&session).await.unwrap();
+        let pick = operations::review(
+            &session,
+            state.version,
+            operations::Action::CherryPick {
+                id: feature.clone(),
+                parent: Some(base),
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        operations::execute(&session, &operation_token(&pick))
+            .await
+            .unwrap();
+        assert_eq!(fixture.git(&["show", "HEAD:feature.txt"]), "feature\n");
+
+        fixture.write("amended.txt", b"included by amend\n");
+        fixture.git(&["add", "amended.txt"]);
+        let staged = status::read(&session).await.unwrap();
+        let files_only = operations::review(
+            &session,
+            staged.version,
+            operations::Action::Amend {
+                message: None,
+                include_index: true,
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        operations::execute(&session, &operation_token(&files_only))
+            .await
+            .unwrap();
+        assert_eq!(
+            fixture.git(&["show", "-s", "--format=%s", "HEAD"]).trim(),
+            "feature change"
+        );
+        assert_eq!(
+            fixture.git(&["show", "HEAD:amended.txt"]),
+            "included by amend\n"
+        );
+
+        fixture.write("pending.txt", b"stay staged\n");
+        fixture.git(&["add", "pending.txt"]);
+        let staged = status::read(&session).await.unwrap();
+        let message_only = operations::review(
+            &session,
+            staged.version,
+            operations::Action::Amend {
+                message: Some("renamed commit".into()),
+                include_index: false,
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        operations::execute(&session, &operation_token(&message_only))
+            .await
+            .unwrap();
+        assert_eq!(
+            fixture.git(&["show", "-s", "--format=%s", "HEAD"]).trim(),
+            "renamed commit"
+        );
+        assert_eq!(fixture.git(&["show", ":pending.txt"]), "stay staged\n");
+
+        fixture.git(&["commit", "-m", "keep unrelated staged content"]);
+        let state = status::read(&session).await.unwrap();
+        let revert = operations::review(
+            &session,
+            state.version,
+            operations::Action::Revert {
+                id: feature,
+                parent: Some(fixture.git(&["rev-parse", "HEAD~2"]).trim().to_owned()),
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        operations::execute(&session, &operation_token(&revert))
+            .await
+            .unwrap();
+        assert!(!fixture.0.join("feature.txt").exists());
+    });
+}
+
+#[test]
+#[ignore = "manual release measurement"]
+fn measure_local_diff() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        let data = "0123456789abcdef0123456789abcde\n".repeat(3200);
+        fixture.write("sample", data.as_bytes());
+        fixture.git(&["add", "sample"]);
+        fixture.git(&["commit", "-m", "Base"]);
+        fixture.write("sample", data.replacen("0123", "abcd", 1).as_bytes());
+        let session = fixture.open().await;
+        let state = status::read(&session).await.unwrap();
+        let mut times = Vec::new();
+        for i in 0..31 {
+            let start = Instant::now();
+            let diff = diff::read(&session, diff::Side::Worktree, &state.version, 0, 1)
+                .await
+                .unwrap();
+            assert!(diff.text.contains("+abcd"));
+            if i > 0 {
+                times.push(start.elapsed());
+            }
+        }
+        times.sort();
+        eprintln!(
+            "100 KiB Rust n=30 median {:?} p95 {:?}",
+            (times[14] + times[15]) / 2,
+            times[28]
+        );
     });
 }

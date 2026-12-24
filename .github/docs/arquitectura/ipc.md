@@ -4,6 +4,8 @@
 
 En H1, la [capacidad main](../../../src-tauri/capabilities/main.json) autoriza únicamente diagnóstico y consultas de una sesión local. El [cliente TypeScript](../../../src/shared/ipc/repository.ts) valida los resultados. Rust recibe la ruta del selector nativo y solicita confirmación en un diálogo nativo. La WebView recibe etiquetas para presentación y el identificador de sesión.
 
+Cada comando Tauri debe estar declarado en la generación de permisos de `src-tauri/build.rs` y autorizado en `src-tauri/capabilities/main.json`. Al añadir comandos, actualizar ambos archivos para que la capacidad compilada permita solo las órdenes previstas.
+
 ## Contrato vigente
 
 | Comando                                                  | Entrada                                                                | Éxito                                                                                                                    |
@@ -20,8 +22,14 @@ En H1, la [capacidad main](../../../src-tauri/capabilities/main.json) autoriza �
 | `get_status`                                             | `repoId`                                                               | `version`, `indexVersion`, `head`, `branch`, `operation` y `files` con estado por lado                                   |
 | `list_commits`                                           | `repoId`, `cursor`, `knownVersion` y `anchor` opcionales                                     | `version`, `rows` y `cursor` opcional. Una actualización con la misma versión devuelve `rows` vacío y conserva el cursor |
 | `get_commit`                                             | `repoId`, `id` y `parent` opcional                                     | Detalle, padres, base elegida, `version` y archivos                                                                      |
-| `get_diff`                                               | `request` con `repoId`, `side`, `version`, `fileId`, `blocks`          | `kind`, `text`, `truncated`, `canExpand` y revisión del archivo pendiente cuando corresponda                             |
+| `get_diff`                                               | `request` con `repoId`, `side`, `version`, `fileId`, `blocks` y `offset` opcional | `kind`, texto, límites, revisión, siguiente offset y fragmentos exactos disponibles |
 | `stage_files` / `unstage_files`                          | `repoId`, `expectedVersion`, IDs y revisión de los archivos pendientes | Estado local actualizado                                                                                                 |
+| `discard_worktree_change`                                 | `repoId`, `expectedVersion`, `fileId`, revisión del diff unstaged      | Estado local actualizado tras restaurar un archivo desde el índice                                                       |
+| `apply_hunk` | `repoId`, `hunkId`, `action` (`stage`, `unstage` o `discard`) | Estado actualizado después de revalidar y aplicar el parche original |
+| `list_stashes` / `get_stash` | `repoId`; para detalle, versión de lista y posición | Hasta 100 stashes y sus diffs staged, unstaged y sin seguimiento |
+| `review_operation` / `execute_operation` | Estado esperado, acción tipada y token de revisión | Vista previa acotada y estado actualizado tras confirmar |
+| `get_conflict` | `repoId`, versión, ID de archivo | Base, ambos lados, resultado del directorio de trabajo y revisión |
+| `save_resolution` / `choose_conflict_side` / `mark_resolved` | Versión y revisión esperadas, archivo y operación tipada | Guardado en disco, elección de un lado o actualización del índice |
 | `create_commit`                                          | `repoId`, `expectedHead`, `expectedIndexVersion`, `message`            | ID completo del commit y estado local actualizado                                                                        |
 | `clone_repository` | `source` opcional y canal `progress` | Sesión nueva o `null` al cancelar un selector o la confirmación |
 | `collaboration_state` | `repoId` y `includeBranchTips` opcional | Versión y vista de HEAD, referencias, seguimiento, remotos y divergencia conocida. El selector rápido solicita además autor, fecha y asunto del commit de cada rama local |
@@ -30,7 +38,7 @@ En H1, la [capacidad main](../../../src-tauri/capabilities/main.json) autoriza �
 | `search_history` | `repoId`, `term`, `cursor` opcional | Página de coincidencias y cursor independiente del grafo. Puede devolver una página vacía con cursor |
 | `compare_revisions` | `repoId`, `base` y `target` con identificadores completos | Revisión base, destino, versión y archivos de la comparación |
 
-`side` admite `index`, `worktree`, `untracked`, `conflict`, `commit` y `comparison`. `fileId` se resuelve dentro de la instantánea correspondiente. `blocks` admite de uno a cuatro y vuelve a leer el prefijo con un límite mayor. Las sesiones se limitan a la ventana principal. Un cambio de repositorio cancela las lecturas de la sesión anterior. Una transferencia explícita ya iniciada conserva la ubicación original y emite progreso asociado a esa operación. Los fallos de lectura devuelven un código sin salida del subproceso. El modo web usa datos sintéticos en memoria.
+`side` admite `index`, `worktree`, `untracked`, `conflict`, `commit` y `comparison`. `fileId` se resuelve dentro de la instantánea correspondiente. `blocks` admite de uno a cuatro; `offset` permite solicitar otra ventana del flujo de diff. Los IDs de fragmento solo se devuelven con el parche completo y exacto. Las sesiones se limitan a la ventana principal. Un cambio de repositorio cancela las lecturas de la sesión anterior. Una transferencia explícita ya iniciada conserva la ubicación original y emite progreso asociado a esa operación. Los fallos de lectura devuelven un código sin salida del subproceso. El modo web usa datos sintéticos en memoria.
 
 ## Transporte
 
@@ -69,6 +77,10 @@ Si el archivo en disco cambió, rechazar la petición antes de modificar el índ
 
 - `repoId` identifica una sesión autorizada para la ventana. `fileId` referencia una ruta original dentro de esa sesión. Ningún identificador sustituye una comprobación de permisos.
 - Versionar las instantáneas relevantes. Antes de mutar, validar bajo la cola correspondiente los datos de los que depende la acción, incluidos los archivos seleccionados. Un contador de eventos del observador es insuficiente.
+- `discard_worktree_change` solo acepta archivos rastreados sin conflicto, renombre, submódulo ni operación activa. Compara el estado, HEAD, índice y revisión exacta del archivo antes de restaurar el directorio de trabajo desde el índice.
+- `apply_hunk` usa una revisión guardada en Rust y vuelve a comparar el diff completo, HEAD, índice y contenido. Nunca aplica un bloque reconstruido por el cliente ni una vista incompleta.
+- Las operaciones de H4 aceptan acciones enumeradas, no comandos ni argumentos Git libres. Requieren commit o stash de cambios rastreados antes de integrar; los stashes se vuelven a validar por ID y conservan su estado original al aplicar.
+- La resolución de conflicto vuelve a comprobar el estado, la revisión de disco y la ruta. Guardar texto no marca el conflicto resuelto; esa acción actualiza el índice por separado.
 - Un cursor pertenece a la consulta y a la instantánea que lo originaron. Limitarlo en Rust, invalidarlo al cambiar filtros y rechazar valores desconocidos. Separar la versión del estado local de la del historial para no reiniciar el grafo en cada edición.
 - El cliente ignora resultados de otra sesión o selección anterior. Tras una mutación cuya respuesta se perdió, consultar el estado antes de permitir un nuevo intento.
 - Los identificadores de objetos Git son cadenas completas y opacas. Los identificadores abreviados, rutas visibles y textos traducidos sirven para presentación.
@@ -91,6 +103,10 @@ Si el archivo en disco cambió, rechazar la petición antes de modificar el índ
 | `PUSH_REJECTED` | Obtener y comparar antes de reintentar |
 | `DIVERGED` | Mostrar commits de ambos lados y bloquear el avance directo |
 | `BRANCH_BLOCKED` | Revisar cambios locales, operación activa y otras copias de trabajo |
+| `LOCAL_CHANGES` | Guardar los cambios rastreados en un commit o stash antes de integrar |
+| `PAUSED` | Actualizar el estado y resolver los conflictos antes de continuar |
+| `COLLISION` | Revisar la ruta local que el destino sobrescribiría |
+| `NO_CHANGES` | Informar que la acción revisada no tendría efecto |
 | `CLONE_DESTINATION_NOT_EMPTY` | Elegir una carpeta de destino vacía |
 | `CONFLICT`                               | Abrir el flujo de resolución solo si Git confirma un conflicto   |
 | `LIMIT_REACHED`                          | Mostrar resumen y ofrecer una lectura acotada                    |

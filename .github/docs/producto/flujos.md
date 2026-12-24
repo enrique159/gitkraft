@@ -40,6 +40,12 @@ Cada listado permite preparar o retirar los archivos disponibles en lotes de has
 
 **Protección de versiones intermedias.** En este ejemplo, tanto preparar todo C como retirar B pueden hacer que B deje de estar accesible desde el índice. Si hay cambios en ambos lados, mostrar la versión que se sustituirá y permitir revisar los dos diffs antes de confirmar la sustitución. Conservar el archivo en disco por sí solo no garantiza que se conserve esa versión intermedia.
 
+## Descartar un cambio pendiente
+
+Desde la vista del diff unstaged, revisar la comparación entre el índice y el directorio de trabajo antes de abrir la confirmación. Mostrar la ruta y explicar que se sustituirá el contenido en disco por la versión del índice; cualquier cambio preparado se conserva. Confirmar el descarte para ese único archivo y actualizar el estado al terminar.
+
+La primera versión solo permite archivos rastreados con diff de texto completo o binario. No ofrece descarte para archivos sin seguimiento, renombres, submódulos, conflictos ni durante otra operación de Git. Rust comprueba la sesión, la versión del estado, HEAD, índice, identidad del archivo y revisión del contenido. Si algo cambió desde la vista previa, rechaza la escritura y vuelve a consultar el repositorio.
+
 ## Cambiar de rama
 
 El selector junto al nombre del repositorio permite elegir una rama local desde cualquier vista. Con cambios locales, pide confirmar la rama de destino. Tras la operación, actualiza el estado y el historial. Si Git rechaza el cambio, muestra el diagnóstico y permite revisar de nuevo la lista.
@@ -55,13 +61,22 @@ Para clonar, elegir una URL HTTPS o SSH o seleccionar un remoto local. Confirmar
 ## Sincronizar
 
 - **Obtener (fetch).** Identificar el remoto y actualizar referencias de seguimiento. Mostrar la fecha de la última consulta. La divergencia se calcula frente a los datos locales conocidos.
-- **Integrar.** Mostrar origen, destino y estrategia. Si el destino puede avanzar directamente, ofrecer ese recorrido. En divergencia, deshabilitar el avance directo y permitir consultar los commits y diferencias de ambos lados. La integración guiada se incorpora en H4.
+- **Integrar.** Mostrar origen, destino y estrategia. Si el destino puede avanzar directamente, ofrecer ese recorrido. En divergencia, deshabilitar el avance directo y permitir consultar los commits y diferencias de ambos lados. H4 añade revisión explícita de merge o rebase antes de integrar.
 - **Publicar (push).** Mostrar remoto, referencia de destino y commits salientes. Si falta seguimiento, pedir un destino. Si se rechaza el envío, ofrecer obtener y comparar. Nunca reintentar automáticamente con fuerza.
 - **Sin conexión.** Mantener la inspección local disponible. Si falta un objeto en un clon parcial, explicar que hace falta descargarlo antes de continuar.
 
 ## Resolver o abandonar una operación
 
 Detectar el estado en Git al abrir y después de cada paso. Mostrar archivos pendientes, resultado de cada resolución y acción de continuación. Confirmar el alcance de abortar, especialmente si había cambios locales antes de empezar. Si Git no puede restaurar el estado, explicar qué queda y conservar el acceso al diff. Ver [resolución visual](../diseno/diff.md).
+
+### Integración y recuperación de H4
+
+- Antes de merge, rebase, cherry-pick o revert, exigir un árbol limpio para los archivos rastreados. Proponer guardar los cambios en un commit o stash. Los archivos sin seguimiento permanecen fuera de la integración; si una ruta de destino los sobrescribe, detenerse y mostrar la colisión.
+- Revisar ramas, commits, archivos y cambios antes de escribir. Revalidar referencias, estado, rutas y contenido al confirmar. Desactivar el auto-stash de Git y mantener los datos existentes si Git rechaza la operación.
+- Al guardar un stash, mostrar staged, unstaged y archivos sin seguimiento excluidos. La casilla para incluir estos últimos está desactivada por defecto. Inspeccionar el stash por sus tres partes. Al aplicar, usar `--index` por defecto para recuperar la separación staged/unstaged y conservar el stash original. Eliminarlo requiere revisión aparte.
+- Para resolver texto, comparar base, rama actual y rama integrada, editar y guardar el resultado en disco, y marcarlo en el índice en una acción distinta. En conflictos binarios se elige un lado entero. Para una eliminación se confirma explícitamente eliminar y marcar resuelto.
+- Al reanudar o abortar una operación, volver a leer el estado real. La vista previa de aborto identifica la rama, el commit original y el efecto visible antes de confirmar.
+- Amend permite cambiar el mensaje, añadir staged o ambas acciones. Si solo cambia el mensaje, conserva los cambios staged actuales en el índice. Cherry-pick y revert muestran los cambios del commit antes de crear otro commit.
 
 ## Recuperar trabajo
 
