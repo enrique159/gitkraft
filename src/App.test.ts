@@ -44,6 +44,11 @@ const defaultSettings = {
   rememberRepositories: true,
   repositories: [],
   identity: { name: null, email: null },
+  shortcuts: {
+    openRepository: "Mod+O",
+    searchHistory: "Mod+F",
+    createCommit: "Mod+Enter",
+  },
 };
 Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
   configurable: true,
@@ -61,12 +66,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(isTauri).mockReturnValue(true);
   ipc.mockImplementation(async (command) => {
-    if (command === "get_app_settings")
-      return {
-        rememberRepositories: true,
-        repositories: [],
-        identity: { name: null, email: null },
-      };
+    if (command === "get_app_settings") return defaultSettings;
     return fixtures.success;
   });
 });
@@ -143,6 +143,7 @@ describe("Welcome view", () => {
       rememberRepositories: true,
       repositories: [],
       identity: { name: "Ada Lovelace", email: "ada@example.invalid" },
+      shortcuts: defaultSettings.shortcuts,
     });
     get(".settings-save").click();
     await flushPromises();
@@ -180,6 +181,77 @@ describe("Welcome view", () => {
     await flushPromises();
     expect(document.activeElement).toBe(get(".primary"));
     expect(get("h1").textContent?.trim()).toContain("Bienvenido");
+  });
+  it("saves a custom shortcut and uses it to open a repository", async () => {
+    const updated = {
+      ...defaultSettings,
+      shortcuts: { ...defaultSettings.shortcuts, openRepository: "Mod+K" },
+    };
+    ipc.mockImplementation(async (command) => {
+      if (command === "get_app_settings") return defaultSettings;
+      if (command === "set_shortcut") return updated;
+      if (command === "open_repository") return demoRepository;
+      if (command === "get_status") return demoStatus;
+      if (command === "list_commits") return demoHistory;
+      return fixtures.success;
+    });
+    app = mountApp();
+    await flushPromises();
+    get('[aria-label="Configuración"]').click();
+    await nextTick();
+    get<HTMLButtonElement>(
+      '[aria-label^="Cambiar atajo para abrir repositorio"]',
+    ).click();
+    get(".settings-dialog").dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "k",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await flushPromises();
+    expect(
+      ipc.mock.calls.some(
+        ([command, args]) =>
+          command === "set_shortcut" &&
+          (args as { action: string; shortcut: string }).shortcut === "Mod+K",
+      ),
+    ).toBe(true);
+    get<HTMLButtonElement>(".settings-close").click();
+    await nextTick();
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "k", ctrlKey: true }),
+    );
+    await flushPromises();
+    expect(
+      ipc.mock.calls.some(([command]) => command === "open_repository"),
+    ).toBe(true);
+  });
+  it("rejects a shortcut that is already assigned", async () => {
+    app = mountApp();
+    await flushPromises();
+    get('[aria-label="Configuración"]').click();
+    await nextTick();
+    get<HTMLButtonElement>(
+      '[aria-label^="Cambiar atajo para buscar en historial"]',
+    ).click();
+    get(".settings-dialog").dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "o",
+        ctrlKey: true,
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await nextTick();
+    expect(get('.settings-dialog [role="alert"]').textContent).toContain(
+      "ya está asignada",
+    );
+    expect(ipc.mock.calls.some(([command]) => command === "set_shortcut")).toBe(
+      false,
+    );
   });
   it("reports an invalid repository without leaking native details", async () => {
     app = mountApp();
@@ -645,10 +717,10 @@ describe("Repository inspection", () => {
     app = mountApp();
     get(".primary").click();
     await flushPromises();
-    expect(get(".file-group-fill").classList.contains("file-group-fill")).toBe(
-      true,
-    );
-    expect(get(".files-fill").classList.contains("files-fill")).toBe(true);
+    expect(get(".file-group").querySelector(".files")).toBeTruthy();
+    expect(
+      get('[aria-label="Staged"] .file-row').getAttribute("aria-setsize"),
+    ).toBe("10");
     expect(get(".commit-panel").parentElement).toBe(
       get('[aria-labelledby="changes-title"]'),
     );
@@ -670,6 +742,7 @@ describe("Repository inspection", () => {
           rememberRepositories: true,
           repositories: [],
           identity: { name: null, email: null },
+          shortcuts: defaultSettings.shortcuts,
         };
       if (command === "get_status") return demoStatus;
       if (command === "list_commits") return demoHistory;
@@ -684,6 +757,7 @@ describe("Repository inspection", () => {
           rememberRepositories: true,
           repositories: [],
           identity: { name: request.name, email: request.email },
+          shortcuts: defaultSettings.shortcuts,
         };
       }
       if (command === "create_commit") throw "GIT_FAILED";

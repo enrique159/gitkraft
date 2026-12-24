@@ -6,6 +6,11 @@ import {
   getStatus,
   getStash,
   listStashes,
+  listReflog,
+  listWorktrees,
+  createWorktree,
+  openWorktree,
+  removeWorktree,
   repositoryError,
   reviewOperation,
   type Collaboration,
@@ -15,6 +20,9 @@ import {
   type OperationSection,
   type Status,
   type StashList,
+  type ReflogPage,
+  type WorktreeList,
+  type Repository,
 } from "../../shared/ipc/repository";
 
 const props = defineProps<{
@@ -23,17 +31,24 @@ const props = defineProps<{
   status?: Status;
   selectedCommit?: Commit;
 }>();
-const emit = defineEmits<{ updated: [status: Status]; refreshed: [] }>();
+const emit = defineEmits<{
+  updated: [status: Status];
+  refreshed: [];
+  opened: [repository: Repository];
+}>();
 
 const busy = ref(false);
 const loading = ref(false);
 const error = ref("");
 const notice = ref("");
 const stashes = shallowRef<StashList>();
+const reflog = shallowRef<ReflogPage>();
+const worktrees = shallowRef<WorktreeList>();
 const collaboration = shallowRef<Collaboration>();
 const stashDetail = shallowRef<OperationSection[]>();
 const selectedStash = ref<number | null>(null);
 const selectedSource = ref("");
+const selectedResetSource = ref("");
 const stashMessage = ref("");
 const includeUntracked = ref(false);
 const restoreIndex = ref(true);
@@ -42,7 +57,15 @@ const amendMessage = ref("");
 const amendIndex = ref(false);
 const preview = shallowRef<OperationPreview>();
 const dialog = ref<HTMLDialogElement>();
+const worktreeDialog = ref<HTMLDialogElement>();
+const pendingWorktree = ref<number>();
 const pendingAction = shallowRef<OperationAction>();
+const recoveryName = ref("recovered-work");
+const worktreeFolder = ref("gitkraft-worktree");
+const worktreeBranch = ref("worktree-branch");
+const pendingWorktreeEntry = computed(() =>
+  worktrees.value?.entries.find((entry) => entry.id === pendingWorktree.value),
+);
 let generation = 0;
 
 const sources = computed(
@@ -56,6 +79,9 @@ const sources = computed(
 );
 const selectedSourceRef = computed(() =>
   sources.value.find((item) => item.name === selectedSource.value),
+);
+const resetSourceRef = computed(() =>
+  sources.value.find((item) => item.name === selectedResetSource.value),
 );
 const canAmend = computed(
   () =>
@@ -75,13 +101,26 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const [nextStashes, nextCollaboration] = await Promise.all([
-      listStashes(props.repoId),
-      getCollaboration(props.repoId),
-    ]);
+    const [stashResult, collaborationResult, reflogResult, worktreeResult] =
+      await Promise.allSettled([
+        listStashes(props.repoId),
+        getCollaboration(props.repoId),
+        listReflog(props.repoId),
+        listWorktrees(props.repoId),
+      ]);
     if (request !== generation) return;
-    stashes.value = nextStashes;
-    collaboration.value = nextCollaboration;
+    const failures: unknown[] = [];
+    if (stashResult.status === "fulfilled") stashes.value = stashResult.value;
+    else failures.push(stashResult.reason);
+    if (collaborationResult.status === "fulfilled")
+      collaboration.value = collaborationResult.value;
+    else failures.push(collaborationResult.reason);
+    if (reflogResult.status === "fulfilled") reflog.value = reflogResult.value;
+    else failures.push(reflogResult.reason);
+    if (worktreeResult.status === "fulfilled")
+      worktrees.value = worktreeResult.value;
+    else failures.push(worktreeResult.reason);
+    error.value = failures.length ? repositoryError(failures[0]) : "";
     if (!sources.value.some((item) => item.name === selectedSource.value)) {
       selectedSource.value =
         sources.value.find((item) => item.name !== props.status?.branch)
@@ -89,10 +128,94 @@ async function load() {
         sources.value[0]?.name ??
         "";
     }
-  } catch (reason) {
-    if (request === generation) error.value = repositoryError(reason);
+    if (
+      !sources.value.some((item) => item.name === selectedResetSource.value)
+    ) {
+      selectedResetSource.value =
+        sources.value.find(
+          (item) => item.name === `refs/heads/${props.status?.branch}`,
+        )?.name ??
+        sources.value.find((item) => item.name.startsWith("refs/heads/"))
+          ?.name ??
+        "";
+    }
   } finally {
     if (request === generation) loading.value = false;
+  }
+}
+
+async function loadMoreReflog() {
+  const previous = reflog.value;
+  if (!previous?.cursor || loading.value || busy.value) return;
+  loading.value = true;
+  error.value = "";
+  try {
+    const next = await listReflog(props.repoId, previous.cursor);
+    if (reflog.value?.version !== previous.version) return;
+    reflog.value = { ...next, entries: [...previous.entries, ...next.entries] };
+  } catch (reason) {
+    error.value = repositoryError(reason);
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function openLinkedWorktree(id: number) {
+  const current = worktrees.value;
+  if (!current || busy.value) return;
+  const item = current.entries.find((entry) => entry.id === id);
+  if (!item?.available || item.current || item.locked) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    emit("opened", await openWorktree(props.repoId, current.version, id));
+  } catch (reason) {
+    error.value = repositoryError(reason);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function createLinkedWorktree() {
+  const current = worktrees.value;
+  if (
+    !current ||
+    busy.value ||
+    !worktreeFolder.value.trim() ||
+    !worktreeBranch.value.trim()
+  )
+    return;
+  busy.value = true;
+  error.value = "";
+  try {
+    const next = await createWorktree(
+      props.repoId,
+      current.version,
+      worktreeFolder.value,
+      worktreeBranch.value,
+    );
+    if (next) worktrees.value = next;
+  } catch (reason) {
+    error.value = repositoryError(reason);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function confirmRemoveWorktree() {
+  const current = worktrees.value;
+  const id = pendingWorktree.value;
+  if (!current || id === undefined || busy.value) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    worktrees.value = await removeWorktree(props.repoId, current.version, id);
+    worktreeDialog.value?.close();
+    pendingWorktree.value = undefined;
+  } catch (reason) {
+    error.value = repositoryError(reason);
+  } finally {
+    busy.value = false;
   }
 }
 
@@ -183,10 +306,10 @@ defineExpose({ run, load });
   <section class="recovery-view" aria-labelledby="recovery-title">
     <header class="recovery-heading">
       <div>
-        <h2 id="recovery-title">Stash e integración</h2>
+        <h2 id="recovery-title">Recuperación y worktrees</h2>
         <p>
-          Guarda trabajo temporal, revisa operaciones y recupera el estado de
-          Git.
+          Protege trabajo local, inspecciona referencias y administra copias de
+          trabajo enlazadas.
         </p>
       </div>
       <button class="control" :disabled="loading || busy" @click="load">
@@ -232,6 +355,167 @@ defineExpose({ run, load });
     </section>
 
     <div class="recovery-grid">
+      <section class="recovery-card">
+        <h3>Recuperar desde el reflog</h3>
+        <p>Elige un commit disponible y guárdalo en una rama nueva.</p>
+        <label class="recovery-label">
+          Nombre de la rama nueva
+          <input v-model="recoveryName" maxlength="255" />
+        </label>
+        <p v-if="!reflog?.entries.length" class="recovery-note">
+          No hay entradas disponibles en el reflog.
+        </p>
+        <ul v-else class="stash-list">
+          <li
+            v-for="(entry, index) in reflog.entries"
+            :key="`${entry.reference}:${index}`"
+          >
+            <div>
+              <strong>{{ entry.reference }}</strong>
+              <span>{{ entry.message }}</span>
+              <code>{{ entry.id.slice(0, 12) }}</code>
+            </div>
+            <button
+              class="control"
+              :disabled="busy || !!status?.operation || !recoveryName.trim()"
+              @click="
+                run({ kind: 'recoverBranch', name: recoveryName, id: entry.id })
+              "
+            >
+              Recuperar como rama nueva…
+            </button>
+          </li>
+        </ul>
+        <button
+          v-if="reflog?.cursor"
+          class="control"
+          :disabled="loading || busy"
+          @click="loadMoreReflog"
+        >
+          Cargar más entradas
+        </button>
+      </section>
+
+      <section class="recovery-card">
+        <h3>Worktrees</h3>
+        <p>
+          Las copias comparten referencias y mantienen índices independientes.
+        </p>
+        <label class="recovery-label">
+          Nombre de carpeta nueva
+          <input v-model="worktreeFolder" maxlength="255" />
+        </label>
+        <label class="recovery-label">
+          Rama nueva
+          <input v-model="worktreeBranch" maxlength="255" />
+        </label>
+        <button
+          class="control"
+          :disabled="
+            busy ||
+            !status?.head ||
+            !!status?.operation ||
+            !worktreeFolder.trim() ||
+            !worktreeBranch.trim()
+          "
+          @click="createLinkedWorktree"
+        >
+          Elegir ubicación y crear worktree…
+        </button>
+        <p v-if="!worktrees?.entries.length" class="recovery-note">
+          No hay worktrees disponibles.
+        </p>
+        <ul v-else class="stash-list">
+          <li v-for="item in worktrees.entries" :key="item.id">
+            <div>
+              <strong
+                ><bdi>{{ item.path }}</bdi></strong
+              >
+              <span
+                >{{ item.branch ?? "Sin rama" }} ·
+                {{ item.head?.slice(0, 12) ?? "Sin commits" }}</span
+              >
+              <span v-if="item.current" class="recovery-note"
+                >Copia actual</span
+              >
+              <span v-else-if="!item.available" class="recovery-note"
+                >Ruta no disponible</span
+              >
+              <span v-else-if="item.locked" class="recovery-note"
+                >Copia bloqueada</span
+              >
+              <span v-else>{{
+                item.clean ? "Sin cambios locales" : "Tiene archivos locales"
+              }}</span>
+            </div>
+            <div v-if="!item.current" class="recovery-actions">
+              <button
+                class="control"
+                :disabled="busy || !item.available || item.locked"
+                @click="openLinkedWorktree(item.id)"
+              >
+                Abrir copia
+              </button>
+              <button
+                class="control danger-control"
+                :disabled="
+                  busy || !item.available || item.locked || !item.clean
+                "
+                @click="
+                  pendingWorktree = item.id;
+                  worktreeDialog?.showModal();
+                "
+              >
+                Retirar…
+              </button>
+            </div>
+          </li>
+        </ul>
+      </section>
+
+      <section class="recovery-card">
+        <h3>Reset guiado</h3>
+        <p>Revisa por separado el efecto en HEAD, el index y los archivos.</p>
+        <label class="recovery-label">
+          Commit de destino
+          <select v-model="selectedResetSource">
+            <option
+              v-for="item in sources.filter((source) =>
+                source.name.startsWith('refs/heads/'),
+              )"
+              :key="item.name"
+              :value="item.name"
+            >
+              {{ item.name.replace(/^refs\/heads\//, "") }} ·
+              {{ (item.target ?? item.id).slice(0, 10) }}
+            </option>
+          </select>
+        </label>
+        <div class="recovery-actions">
+          <button
+            v-for="mode in ['soft', 'mixed', 'hard'] as const"
+            :key="mode"
+            class="control"
+            :disabled="
+              busy || !resetSourceRef || !status?.head || !!status?.operation
+            "
+            @click="
+              run({
+                kind: 'reset',
+                mode,
+                id: resetSourceRef!.target ?? resetSourceRef!.id,
+              })
+            "
+          >
+            Revisar {{ mode }} reset…
+          </button>
+        </div>
+        <p class="recovery-note">
+          Hard se bloquea cuando hay cambios locales o archivos que quedarían
+          cubiertos.
+        </p>
+      </section>
+
       <section class="recovery-card">
         <h3>Guardar un stash</h3>
         <p>
@@ -471,8 +755,26 @@ defineExpose({ run, load });
         HEAD revisado: <code>{{ preview.head.slice(0, 12) }}</code>
       </p>
       <p v-if="preview?.published" class="operation-warning">
-        Esta rama ya aparece en un remoto. Rebase o amend reescribirá commits
-        publicados.
+        Esta rama ya aparece en un remoto. El remoto no cambiará; la punta local
+        quedará distinta.
+      </p>
+      <p v-if="pendingAction?.kind === 'reset'" class="operation-warning">
+        Reset {{ pendingAction.mode }} moverá la rama actual a
+        {{ pendingAction.id }}.
+        {{
+          pendingAction.mode === "hard"
+            ? "El index y los archivos se ajustarán al destino."
+            : pendingAction.mode === "mixed"
+              ? "El index se ajustará al destino y los archivos se conservarán."
+              : "El index y los archivos se conservarán."
+        }}
+      </p>
+      <p
+        v-if="pendingAction?.kind === 'recoverBranch'"
+        class="operation-warning"
+      >
+        Se creará {{ pendingAction.name }} en {{ pendingAction.id }} y HEAD
+        permanecerá en la rama actual.
       </p>
       <template v-if="preview?.incoming.length || preview?.outgoing.length">
         <div class="operation-commits">
@@ -506,7 +808,7 @@ defineExpose({ run, load });
         </ul>
       </section>
       <section v-if="preview?.excluded.length">
-        <h3>Archivos sin seguimiento fuera del stash</h3>
+        <h3>Archivos que se conservan fuera de la operación</h3>
         <ul class="operation-paths">
           <li v-for="path in preview.excluded" :key="path">
             <code>{{ path }}</code>
@@ -537,6 +839,33 @@ defineExpose({ run, load });
         </button>
         <button class="primary" :disabled="busy" @click="confirm">
           {{ busy ? "Aplicando…" : "Confirmar operación" }}
+        </button>
+      </div>
+    </dialog>
+    <dialog
+      ref="worktreeDialog"
+      class="operation-dialog"
+      aria-labelledby="worktree-remove-title"
+    >
+      <h2 id="worktree-remove-title">¿Retirar este worktree?</h2>
+      <p>
+        GitKraft volverá a comprobar que la copia siga limpia. Se conservarán
+        sus commits y referencias compartidas.
+      </p>
+      <p v-if="pendingWorktreeEntry">
+        <code>{{ pendingWorktreeEntry.path }}</code>
+      </p>
+      <div class="recovery-actions operation-actions">
+        <button
+          class="control"
+          :disabled="busy"
+          autofocus
+          @click="worktreeDialog?.close()"
+        >
+          Cancelar
+        </button>
+        <button class="primary" :disabled="busy" @click="confirmRemoveWorktree">
+          {{ busy ? "Retirando…" : "Retirar copia limpia" }}
         </button>
       </div>
     </dialog>

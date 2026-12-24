@@ -1,3 +1,4 @@
+mod advanced;
 mod collaboration;
 mod conflicts;
 mod diff;
@@ -5,6 +6,10 @@ mod history;
 mod hunks;
 mod operations;
 mod stash;
+pub use advanced::{
+    blame_file, create_worktree, list_file_history, list_reflog, list_worktrees, open_worktree,
+    remove_worktree,
+};
 pub use conflicts::{choose_conflict_side, get_conflict, mark_resolved, save_resolution};
 pub use hunks::apply_hunk;
 pub use operations::{execute_operation, review_operation};
@@ -100,6 +105,9 @@ pub struct Session {
     comparison: Mutex<Option<history::CommitSnapshot>>,
     history: Mutex<Option<history::Query>>,
     commit: Mutex<Option<history::CommitSnapshot>>,
+    reflog: Mutex<Option<advanced::ReflogSnapshot>>,
+    worktrees: Mutex<Option<advanced::WorktreeSnapshot>>,
+    file_history: Mutex<Option<advanced::FileHistorySnapshot>>,
 }
 
 impl Session {
@@ -124,6 +132,9 @@ impl Session {
             comparison: Mutex::new(None),
             history: Mutex::new(None),
             commit: Mutex::new(None),
+            reflog: Mutex::new(None),
+            worktrees: Mutex::new(None),
+            file_history: Mutex::new(None),
         };
         session.validate().await?;
         let bare = session
@@ -341,6 +352,17 @@ pub async fn set_global_identity(
 ) -> Result<preferences::AppSettings, Error> {
     authorize(&window)?;
     preferences.set_identity(name, email).await
+}
+
+#[tauri::command]
+pub async fn set_shortcut(
+    window: Window,
+    preferences: State<'_, Preferences>,
+    action: String,
+    shortcut: String,
+) -> Result<preferences::AppSettings, Error> {
+    authorize(&window)?;
+    preferences.set_shortcut(action, shortcut).await
 }
 
 #[tauri::command]

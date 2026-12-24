@@ -9,12 +9,18 @@ import {
   onBeforeUnmount,
 } from "vue";
 import {
+  blameFile,
+  listFileHistory,
   repositoryError,
   searchHistory,
   type Page,
   type HunkAction,
   type Status,
   type Repository,
+  type FileContext,
+  type BlamePage,
+  type ShortcutAction,
+  type ShortcutBindings,
 } from "../../shared/ipc/repository";
 import BranchPicker from "./BranchPicker.vue";
 import CollaborationView from "./CollaborationView.vue";
@@ -22,6 +28,7 @@ import RevisionComparison from "./RevisionComparison.vue";
 import AppIcon from "../../shared/ui/AppIcon.vue";
 import HistoryList from "../history/HistoryList.vue";
 import HistorySearchResults from "../history/HistorySearchResults.vue";
+import BlameList from "../history/BlameList.vue";
 import FileList from "../changes/FileList.vue";
 import DiffViewer from "../changes/DiffViewer.vue";
 import ConflictEditor from "../changes/ConflictEditor.vue";
@@ -36,10 +43,12 @@ const props = defineProps<{
   reportProgress: (id: string, message: string) => void;
   error: string;
   identityConfigured: boolean;
+  shortcuts: ShortcutBindings;
 }>();
 const emit = defineEmits<{
   open: [];
   close: [];
+  worktreeOpened: [repository: Repository];
 }>();
 const {
   view,
@@ -105,23 +114,16 @@ function clearSearch() {
   historySearch.value = "";
   focusSearch();
 }
-onMounted(() => window.addEventListener("keydown", searchShortcut));
-onBeforeUnmount(() => window.removeEventListener("keydown", searchShortcut));
-function searchShortcut(event: KeyboardEvent) {
-  if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
-  if (
-    view.value !== "history" ||
-    !historySearchInput.value ||
-    event.isComposing ||
-    event.altKey ||
-    event.shiftKey ||
-    !(mac ? event.metaKey : event.ctrlKey) ||
-    event.key.toLowerCase() !== "f"
-  )
-    return;
-  event.preventDefault();
-  focusSearch();
+function appShortcut(event: Event) {
+  const action = (event as CustomEvent<ShortcutAction>).detail;
+  if (action === "searchHistory" && view.value === "history") focusSearch();
+  if (action === "createCommit" && view.value === "changes")
+    void submitCommit();
 }
+onMounted(() => window.addEventListener("gitkraft:shortcut", appShortcut));
+onBeforeUnmount(() =>
+  window.removeEventListener("gitkraft:shortcut", appShortcut),
+);
 async function revealCommit(id: string) {
   if (!history.value?.rows.some((row) => row.id === id)) {
     if (!props.desktop || !(await readHistory(false, id))) return;
@@ -245,6 +247,104 @@ const selectedFile = computed(() =>
       ? commitFile.value
       : undefined,
 );
+const selectedFileContext = computed<FileContext | undefined>(() => {
+  if (
+    view.value === "changes" &&
+    status.value &&
+    localSelection.value &&
+    localFile.value
+  ) {
+    return {
+      source: "status",
+      version: status.value.version,
+      fileId: localFile.value.id,
+    };
+  }
+  if (view.value === "history" && commit.value && commitFile.value) {
+    return {
+      source: "commit",
+      version: commit.value.version,
+      fileId: commitFile.value.id,
+    };
+  }
+  return undefined;
+});
+const selectedFileKey = computed(() => {
+  const context = selectedFileContext.value;
+  return context
+    ? `${context.source}:${context.version}:${context.fileId}`
+    : "";
+});
+const fileHistoryOpen = ref(false);
+const fileHistoryBusy = ref(false);
+const fileHistoryError = ref("");
+const fileHistoryPage = shallowRef<Page>();
+const blameOpen = ref(false);
+const blameBusy = ref(false);
+const blameError = ref("");
+const blamePage = shallowRef<BlamePage>();
+let fileRequest = 0;
+watch(selectedFileKey, () => {
+  ++fileRequest;
+  fileHistoryOpen.value = false;
+  fileHistoryPage.value = undefined;
+  fileHistoryError.value = "";
+  blameOpen.value = false;
+  blamePage.value = undefined;
+  blameError.value = "";
+});
+
+async function showFileHistory(more = false) {
+  const context = selectedFileContext.value;
+  if (!context || fileHistoryBusy.value) return;
+  const previous = more ? fileHistoryPage.value : undefined;
+  if (more && !previous?.cursor) return;
+  fileHistoryOpen.value = true;
+  fileHistoryBusy.value = true;
+  fileHistoryError.value = "";
+  const request = ++fileRequest;
+  const key = selectedFileKey.value;
+  try {
+    const next = await listFileHistory(
+      props.repository.id,
+      context,
+      previous?.cursor ?? null,
+    );
+    if (request !== fileRequest || key !== selectedFileKey.value) return;
+    fileHistoryPage.value = previous
+      ? { ...next, rows: [...previous.rows, ...next.rows] }
+      : next;
+  } catch (reason) {
+    if (request === fileRequest)
+      fileHistoryError.value = repositoryError(reason);
+  } finally {
+    if (request === fileRequest) fileHistoryBusy.value = false;
+  }
+}
+
+async function showBlame() {
+  const context = selectedFileContext.value;
+  if (!context || blameBusy.value) return;
+  blameOpen.value = true;
+  blameBusy.value = true;
+  blameError.value = "";
+  const request = ++fileRequest;
+  const key = selectedFileKey.value;
+  try {
+    const next = await blameFile(props.repository.id, context);
+    if (request === fileRequest && key === selectedFileKey.value)
+      blamePage.value = next;
+  } catch (reason) {
+    if (request === fileRequest) blameError.value = repositoryError(reason);
+  } finally {
+    if (request === fileRequest) blameBusy.value = false;
+  }
+}
+
+function openAttributedCommit(id: string) {
+  switchView("history");
+  chooseCommit(id);
+}
 const canInspect = computed(() =>
   view.value === "changes"
     ? !!localFile.value
@@ -501,17 +601,24 @@ async function submitCommit() {
   }
 }
 
-function commitShortcut(event: KeyboardEvent) {
-  if (
-    event.key !== "Enter" ||
-    !(event.metaKey || event.ctrlKey) ||
-    event.shiftKey ||
-    event.altKey ||
-    event.isComposing
-  )
-    return;
-  event.preventDefault();
-  void submitCommit();
+function shortcutLabel(binding: string) {
+  return binding
+    .split("+")
+    .map((part) => {
+      if (part === "Mod") return mac ? "⌘" : "Ctrl";
+      if (part === "Shift") return mac ? "⇧" : "Shift";
+      if (part === "Alt") return mac ? "⌥" : "Alt";
+      if (part === "Enter") return mac ? "↵" : "Enter";
+      if (part === "Space") return "Espacio";
+      return part;
+    })
+    .join(" + ");
+}
+function ariaShortcut(binding: string) {
+  return binding
+    .split("+")
+    .map((part) => (part === "Mod" ? (mac ? "Meta" : "Control") : part))
+    .join("+");
 }
 </script>
 
@@ -762,7 +869,9 @@ function commitShortcut(event: KeyboardEvent) {
                 "
                 @click="toggleCommitPanel"
               >
-                <AppIcon :name="commitCollapsed ? 'chevronUp' : 'chevronDown'" />
+                <AppIcon
+                  :name="commitCollapsed ? 'chevronUp' : 'chevronDown'"
+                />
               </button>
             </div>
           </div>
@@ -781,8 +890,7 @@ function commitShortcut(event: KeyboardEvent) {
               rows="2"
               placeholder="Mensaje del commit"
               maxlength="65536"
-              aria-keyshortcuts="Meta+Enter Control+Enter"
-              @keydown="commitShortcut"
+              :aria-keyshortcuts="ariaShortcut(shortcuts.createCommit)"
             />
             <div class="commit-submit-row">
               <span>{{ stagedCount }} staged</span>
@@ -803,7 +911,9 @@ function commitShortcut(event: KeyboardEvent) {
                 "
               >
                 {{ createBusy ? "Creando…" : "Crear commit" }}
-                <kbd aria-hidden="true">{{ mac ? "⌘ ↵" : "Ctrl ↵" }}</kbd>
+                <kbd aria-hidden="true">{{
+                  shortcutLabel(shortcuts.createCommit)
+                }}</kbd>
               </button>
             </div>
             <p v-if="createError" class="panel-message" role="alert">
@@ -865,6 +975,7 @@ function commitShortcut(event: KeyboardEvent) {
             <input
               id="history-search"
               ref="historySearchInput"
+              :aria-keyshortcuts="ariaShortcut(shortcuts.searchHistory)"
               v-model="historySearch"
               type="search"
               :aria-label="
@@ -885,7 +996,9 @@ function commitShortcut(event: KeyboardEvent) {
             >
               <AppIcon name="close" />
             </button>
-            <kbd v-else aria-hidden="true">{{ mac ? "⌘ F" : "Ctrl F" }}</kbd>
+            <kbd v-else aria-hidden="true">{{
+              shortcutLabel(shortcuts.searchHistory)
+            }}</kbd>
           </div>
           <p v-if="desktop && searchBusy" role="status">
             Buscando en el historial…
@@ -1124,6 +1237,41 @@ function commitShortcut(event: KeyboardEvent) {
               <AppIcon name="copy" />
             </button>
             <button
+              v-if="
+                desktop &&
+                selectedFileContext &&
+                !(view === 'changes' && localFile?.index === 'A') &&
+                !(
+                  view === 'changes' &&
+                  (localFile?.untracked ||
+                    localFile?.submodule ||
+                    localFile?.conflict)
+                )
+              "
+              class="control"
+              :disabled="fileHistoryBusy"
+              @click="showFileHistory()"
+            >
+              Historial del archivo
+            </button>
+            <button
+              v-if="
+                desktop &&
+                selectedFileContext &&
+                !(
+                  view === 'changes' &&
+                  (localFile?.untracked ||
+                    localFile?.submodule ||
+                    localFile?.conflict)
+                )
+              "
+              class="control"
+              :disabled="blameBusy"
+              @click="showBlame"
+            >
+              Blame
+            </button>
+            <button
               v-if="selectedAction"
               class="control icon-control file-action"
               :aria-label="
@@ -1156,6 +1304,55 @@ function commitShortcut(event: KeyboardEvent) {
               Descartar…
             </button>
           </div>
+          <section v-if="fileHistoryOpen" class="file-analysis">
+            <header>
+              <h3>Historial del archivo</h3>
+              <button class="control" @click="fileHistoryOpen = false">
+                Cerrar
+              </button>
+            </header>
+            <p v-if="fileHistoryBusy && !fileHistoryPage" role="status">
+              Cargando historial…
+            </p>
+            <p v-if="fileHistoryError" class="panel-message" role="alert">
+              {{ fileHistoryError }}
+            </p>
+            <HistoryList
+              v-if="fileHistoryPage?.rows.length"
+              :rows="fileHistoryPage.rows"
+              :selected="commitSelection"
+              @select="openAttributedCommit"
+            />
+            <p v-else-if="fileHistoryPage && !fileHistoryPage.rows.length">
+              No hay commits disponibles para esta ruta.
+            </p>
+            <button
+              v-if="fileHistoryPage?.cursor"
+              class="control"
+              :disabled="fileHistoryBusy"
+              @click="showFileHistory(true)"
+            >
+              Cargar más commits
+            </button>
+          </section>
+          <section v-if="blameOpen" class="file-analysis">
+            <header>
+              <h3>Autoría por línea</h3>
+              <button class="control" @click="blameOpen = false">Cerrar</button>
+            </header>
+            <p v-if="blameBusy && !blamePage" role="status">Cargando blame…</p>
+            <p v-if="blameError" class="panel-message" role="alert">
+              {{ blameError }}
+            </p>
+            <BlameList
+              v-if="blamePage?.lines.length"
+              :lines="blamePage.lines"
+              @select="openAttributedCommit"
+            />
+            <p v-if="blamePage?.truncated" class="panel-message">
+              Se muestran las primeras líneas que caben en esta vista.
+            </p>
+          </section>
           <p v-if="mutationError" class="panel-message" role="alert">
             {{ mutationError }}
           </p>
@@ -1237,6 +1434,7 @@ function commitShortcut(event: KeyboardEvent) {
         :selected-commit="commit"
         @updated="receiveStatus"
         @refreshed="refreshRepository(true)"
+        @opened="emit('worktreeOpened', $event)"
       />
     </div>
     <dialog

@@ -81,6 +81,20 @@ Una ejecución optimizada de las pruebas Rust en macOS 27.2.1 arm64 con Git 2.47
 
 La medición usa `Instant` en la prueba `searches_beyond_graph_page_and_compares_in_both_directions`, fuera de la creación del repositorio. Incluye los subprocesos Git y no incluye transporte IPC ni renderizado. Es una muestra funcional. Quedan pendientes las distribuciones de latencias con los historiales habituales y grandes descritos en esta guía.
 
+### H5 · Muestra y límites
+
+En release, una prueba Rust local con Git 2.47.1 en macOS 27.2.1 arm64 usó 30 repeticiones calientes sobre 10 000 commits y 5 001 archivos. Mediana/p95: inicio de sesión 18,1/18,7 ms; `status` 15,4/15,8 ms; primera página de historial 45,9/48,7 ms; historial por archivo 64,0/65,3 ms; blame de una línea 6,6/9,9 ms; reflog 15,1/15,5 ms; lista de un worktree 13,8/14,1 ms. `Instant` incluye los subprocesos Git y el análisis Rust. No incluye el transporte IPC, el renderizado ni consumo sostenido.
+
+La muestra grande se generó localmente mediante `git fast-import`, con marcas y contenido deterministas: 100 000 commits alcanzables, 50 000 archivos rastreados, una rama lateral, un merge y 1 000 cambios sin preparar. Los archivos se repartieron en subdirectorios para no reconstruir un árbol plano de 50 000 entradas con cada commit. En 30 repeticiones calientes, mediana/p95: inicio de sesión 17,8/18,1 ms; `status` 243,8/247,1 ms; primera página de historial 334,8/342,0 ms; historial por archivo 322,1/330,6 ms; blame de una línea 5,9/6,3 ms; reflog 15,3/15,7 ms; lista de un worktree 229,7/273,1 ms. El benchmark completo terminó en 47,3 s.
+
+Para repetir la muestra grande desde `src-tauri`:
+
+```sh
+GITKRAFT_H5_LARGE=1 GITKRAFT_H5_COMMITS=100000 GITKRAFT_H5_FILES=50000 cargo test --release --bin gitkraft measure_h5_history_and_file_queries_in_a_synthetic_repository -- --ignored --nocapture
+```
+
+Estas latencias usan `Instant` en el backend e incluyen los subprocesos Git y el análisis Rust; no incluyen transporte IPC ni renderizado. Falta medir la latencia de extremo a extremo y consumo de Rust, WebView y Git en el escenario grande. El historial por archivo y el reflog presentan 100 entradas por página. Blame limita cada respuesta a 2 000 líneas y 4 MiB; la interfaz virtualiza las filas que mantiene montadas. Al consultar worktrees, Git limita la salida a 4 MiB y Rust solicita el estado de cada copia antes de habilitar la retirada.
+
 ### Comprobación inicial de H4
 
 En modo release, leer el diff unstaged de un archivo de texto de 100 KiB en un repositorio temporal con Git real registró 30 repeticiones: mediana de 12,05 ms y p95 de 12,32 ms. El tiempo incluye el proceso Git y el análisis Rust; no incluye IPC ni renderizado. Es una medida puntual del backend, no una medición de la interfaz ni del paginado acumulado hasta 16 MiB. La prueba manual ignorada `measure_local_diff` reproduce este escenario.

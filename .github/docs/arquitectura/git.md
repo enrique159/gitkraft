@@ -46,6 +46,12 @@ Durante merge, rebase, cherry-pick o revert, consultar la operación en curso y 
 
 H4 desactiva auto-stash y vuelve a validar referencias, archivos y contenido para sus acciones tipadas. Merge y rebase exigen cambios rastreados guardados, inspeccionan ambos lados y rechazan colisiones de archivos locales. Los stashes se inspeccionan con sus árboles staged, unstaged y sin seguimiento; incluir los últimos requiere una opción explícita. Al aplicar se conserva el stash original y se restaura el índice con `--index` por defecto. Cherry-pick, revert y amend reciben la identidad configurada para GitKraft. Amend puede ignorar el índice (`--only`) al cambiar únicamente el mensaje.
 
+H5 fija la ruta y el commit al consultar historial de archivo o blame. El historial usa `git log --follow` en páginas de 100; blame limita la respuesta a 2 000 líneas y 4 MiB. Un archivo añadido al índice no tiene autoría en HEAD y no habilita estas consultas.
+
+El reflog se consulta por páginas acotadas y cada cursor se invalida cuando cambian HEAD o las ramas locales. Recuperar una entrada crea una rama nueva en el commit revisado; no mueve HEAD ni borra la entrada del reflog. Reset recibe un destino completo, rechaza operaciones interrumpidas, comprueba colisiones con archivos locales e informa del alcance por modo: soft conserva índice y archivos, mixed mueve el índice y conserva los archivos, y hard ajusta ambos al destino. Hard queda bloqueado si el estado local contiene cambios.
+
+Los worktrees se enumeran desde Git y se vuelven a validar antes de abrir o retirar. Crear uno requiere un directorio padre elegido en el selector nativo, un nombre de rama libre y una confirmación con la ruta y el commit inicial. Retirar solo se ofrece para una copia enlazada y limpia; archivos sin seguimiento o ignorados impiden la operación. Git conserva commits y referencias compartidas al quitar la copia.
+
 Para operaciones destructivas, aplicar la [política de confirmación](seguridad.md). Diferenciar archivos sin seguimiento de cambios rastreados. El descarte de un archivo rastreado nunca debe limpiar directorios completos. En un reset indicar por separado el efecto sobre referencia, índice y archivos. En una reescritura remota, si llega a admitirse, exigir la referencia y el valor remoto esperado revisado por el usuario. Ver [git push](https://git-scm.com/docs/git-push).
 
 ## Colaboración de H3

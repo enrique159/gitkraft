@@ -44,6 +44,20 @@ export interface Page {
   cursor: string | null;
   rows: CommitRow[];
 }
+export type FileContext =
+  | { source: "status"; version: string; fileId: number }
+  | { source: "commit"; version: string; fileId: number };
+export interface BlameLine {
+  id: string;
+  line: number;
+  author: string;
+  timestamp: number;
+  content: string;
+}
+export interface BlamePage {
+  lines: BlameLine[];
+  truncated: boolean;
+}
 export interface CommitFile {
   id: number;
   path: string;
@@ -88,6 +102,14 @@ export interface AppSettings {
   rememberRepositories: boolean;
   repositories: RecentRepository[];
   identity: Identity;
+  shortcuts: ShortcutBindings;
+}
+export type ShortcutAction =
+  "openRepository" | "searchHistory" | "createCommit";
+export interface ShortcutBindings {
+  openRepository: string;
+  searchHistory: string;
+  createCommit: string;
 }
 export interface FileSelection {
   fileId: number;
@@ -114,6 +136,8 @@ export type OperationAction =
   | { kind: "merge" | "rebase"; source: string; id: string }
   | { kind: "cherryPick" | "revert"; id: string; parent: string | null }
   | { kind: "amend"; message: string | null; includeIndex: boolean }
+  | { kind: "recoverBranch"; name: string; id: string }
+  | { kind: "reset"; mode: "soft" | "mixed" | "hard"; id: string }
   | { kind: "continue" | "abort" };
 export interface OperationSection {
   title: string;
@@ -142,6 +166,30 @@ export interface StashList {
   version: string;
   entries: StashEntry[];
   truncated: boolean;
+}
+export interface ReflogEntry {
+  id: string;
+  reference: string;
+  message: string;
+}
+export interface ReflogPage {
+  version: string;
+  cursor: string | null;
+  entries: ReflogEntry[];
+}
+export interface Worktree {
+  id: number;
+  path: string;
+  branch: string | null;
+  head: string | null;
+  current: boolean;
+  clean: boolean;
+  locked: boolean;
+  available: boolean;
+}
+export interface WorktreeList {
+  version: string;
+  entries: Worktree[];
 }
 export interface ConflictSide {
   mode: string;
@@ -277,6 +325,18 @@ const page = shape({
     shape({ ...commitIdentity, subject: string, refs: array(string) }),
   ),
 });
+const blamePage = shape({
+  lines: array(
+    shape({
+      id: string,
+      line: integer,
+      author: string,
+      timestamp: (value) => typeof value === "number" && Number.isFinite(value),
+      content: string,
+    }),
+  ),
+  truncated: boolean,
+});
 const commit = shape({
   ...commitIdentity,
   version: string,
@@ -309,10 +369,16 @@ const identityShape = shape({
   email: nullable(string),
 });
 const recentRepository = shape({ id: integer, name: string, root: string });
+const shortcutBindings = shape({
+  openRepository: string,
+  searchHistory: string,
+  createCommit: string,
+});
 const appSettings = shape({
   rememberRepositories: boolean,
   repositories: array(recentRepository),
   identity: identityShape,
+  shortcuts: shortcutBindings,
 });
 
 async function read<T>(
@@ -344,7 +410,20 @@ export async function getAppSettings(): Promise<AppSettings> {
         rememberRepositories: true,
         repositories: [],
         identity: { name: null, email: null },
+        shortcuts: {
+          openRepository: "Mod+O",
+          searchHistory: "Mod+F",
+          createCommit: "Mod+Enter",
+        },
       };
+}
+export async function setShortcut(
+  action: ShortcutAction,
+  shortcut: string,
+): Promise<AppSettings> {
+  return isTauri()
+    ? read("set_shortcut", appSettings, { action, shortcut })
+    : getAppSettings();
 }
 export async function setRememberRepositories(
   remember: boolean,
@@ -364,6 +443,11 @@ export async function setGlobalIdentity(
         rememberRepositories: true,
         repositories: [],
         identity: { name, email },
+        shortcuts: {
+          openRepository: "Mod+O",
+          searchHistory: "Mod+F",
+          createCommit: "Mod+Enter",
+        },
       };
 }
 export async function openRecentRepository(
@@ -403,6 +487,19 @@ export async function listCommits(
         ...(anchor ? { anchor } : {}),
       })
     : demoHistory;
+}
+export function listFileHistory(
+  repoId: string,
+  context: FileContext,
+  cursor: string | null = null,
+): Promise<Page> {
+  return read("list_file_history", page, { repoId, context, cursor });
+}
+export function blameFile(
+  repoId: string,
+  context: FileContext,
+): Promise<BlamePage> {
+  return read("blame_file", blamePage, { repoId, context });
 }
 export async function getCommit(
   repoId: string,
@@ -503,10 +600,70 @@ const stashList = shape({
   entries: array(stashEntry),
   truncated: boolean,
 });
+const reflogPage = shape({
+  version: string,
+  cursor: nullable(string),
+  entries: array(shape({ id: string, reference: string, message: string })),
+});
+const worktreeList = shape({
+  version: string,
+  entries: array(
+    shape({
+      id: integer,
+      path: string,
+      branch: nullable(string),
+      head: nullable(string),
+      current: boolean,
+      clean: boolean,
+      locked: boolean,
+      available: boolean,
+    }),
+  ),
+});
 export async function listStashes(repoId: string): Promise<StashList> {
   return isTauri()
     ? read("list_stashes", stashList, { repoId })
     : { version: "demo", entries: [], truncated: false };
+}
+export function listReflog(
+  repoId: string,
+  cursor: string | null = null,
+): Promise<ReflogPage> {
+  return read("list_reflog", reflogPage, { repoId, cursor });
+}
+export function listWorktrees(repoId: string): Promise<WorktreeList> {
+  return read("list_worktrees", worktreeList, { repoId });
+}
+export function createWorktree(
+  repoId: string,
+  version: string,
+  folderName: string,
+  branchName: string,
+): Promise<WorktreeList | null> {
+  return read("create_worktree", nullable(worktreeList), {
+    repoId,
+    version,
+    folderName,
+    branchName,
+  });
+}
+export function openWorktree(
+  repoId: string,
+  version: string,
+  worktreeId: number,
+): Promise<Repository> {
+  return read("open_worktree", repository, { repoId, version, worktreeId });
+}
+export function removeWorktree(
+  repoId: string,
+  version: string,
+  worktreeId: number,
+): Promise<WorktreeList> {
+  return read("remove_worktree", worktreeList, {
+    repoId,
+    version,
+    worktreeId,
+  });
 }
 export function getStash(
   repoId: string,

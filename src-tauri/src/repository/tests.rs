@@ -1,9 +1,10 @@
 use super::*;
 use std::{
     fs,
+    io::Write,
     process::Command,
     sync::atomic::{AtomicU64, Ordering},
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 struct Fixture(PathBuf);
@@ -1063,6 +1064,489 @@ fn applies_only_the_reviewed_text_hunk_and_rejects_a_stale_review() {
             fs::read(fixture.0.join("file.txt")).unwrap(),
             b"external update\n"
         );
+    });
+}
+
+#[test]
+fn reflog_worktrees_and_guided_reset_preserve_the_reviewed_state() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        fixture.write("sample.txt", b"base\n");
+        fixture.git(&["add", "sample.txt"]);
+        fixture.git(&["commit", "-m", "base"]);
+        let base = fixture.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        fixture.write("sample.txt", b"recoverable\n");
+        fixture.git(&["add", "sample.txt"]);
+        fixture.git(&["commit", "-m", "recoverable commit"]);
+        let lost = fixture.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        fixture.git(&["reset", "--hard", &base]);
+
+        let session = fixture.open().await;
+        let page = advanced::reflog(&session, None).await.unwrap();
+        assert!(page.entries.iter().any(|entry| entry.id == lost));
+
+        let state = status::read(&session).await.unwrap();
+        let rescue = operations::review(
+            &session,
+            state.version,
+            operations::Action::RecoverBranch {
+                name: "recovered".into(),
+                id: lost.clone(),
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        operations::execute(&session, &operation_token(&rescue))
+            .await
+            .unwrap();
+        assert_eq!(
+            fixture.git(&["rev-parse", "refs/heads/recovered"]).trim(),
+            lost
+        );
+        assert_eq!(fixture.git(&["rev-parse", "HEAD"]).trim(), base);
+        assert_eq!(fixture.git(&["show", "HEAD:sample.txt"]), "base\n");
+
+        fixture.git(&["branch", "next", &lost]);
+        let state = status::read(&session).await.unwrap();
+        let reset = operations::review(
+            &session,
+            state.version,
+            operations::Action::Reset {
+                mode: "soft".into(),
+                id: lost.clone(),
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        operations::execute(&session, &operation_token(&reset))
+            .await
+            .unwrap();
+        assert_eq!(fixture.git(&["rev-parse", "HEAD"]).trim(), lost);
+        assert_eq!(fixture.git(&["show", ":sample.txt"]), "base\n");
+        assert_eq!(fixture.git(&["show", "HEAD:sample.txt"]), "recoverable\n");
+
+        let state = status::read(&session).await.unwrap();
+        let reset = operations::review(
+            &session,
+            state.version,
+            operations::Action::Reset {
+                mode: "mixed".into(),
+                id: base.clone(),
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        operations::execute(&session, &operation_token(&reset))
+            .await
+            .unwrap();
+        assert_eq!(fixture.git(&["rev-parse", "HEAD"]).trim(), base);
+        assert_eq!(fixture.git(&["show", "HEAD:sample.txt"]), "base\n");
+
+        let state = status::read(&session).await.unwrap();
+        let reset = operations::review(
+            &session,
+            state.version,
+            operations::Action::Reset {
+                mode: "hard".into(),
+                id: lost.clone(),
+            },
+            fixture_identity(),
+        )
+        .await
+        .unwrap();
+        operations::execute(&session, &operation_token(&reset))
+            .await
+            .unwrap();
+        assert_eq!(fixture.git(&["show", "HEAD:sample.txt"]), "recoverable\n");
+
+        let linked_path = fixture.0.with_file_name("gitkraft-linked-worktree");
+        let linked = linked_path.to_str().unwrap();
+        fixture.git(&["worktree", "add", "-b", "linked", linked, &base]);
+        let list = advanced::worktrees(&session).await.unwrap();
+        assert_eq!(list.entries.len(), 2);
+        assert!(list.entries.iter().any(|item| item.current));
+        assert!(list
+            .entries
+            .iter()
+            .any(|item| item.branch.as_deref() == Some("refs/heads/linked") && item.clean));
+        fs::write(
+            linked_path.join("only-linked.txt"),
+            b"private to worktree\n",
+        )
+        .unwrap();
+        assert!(!fixture.0.join("only-linked.txt").exists());
+        let list = advanced::worktrees(&session).await.unwrap();
+        let linked_entry = list
+            .entries
+            .iter()
+            .find(|item| item.branch.as_deref() == Some("refs/heads/linked"))
+            .unwrap();
+        assert!(!linked_entry.clean);
+        let rejected =
+            advanced::remove_worktree_session(&session, &list.version, linked_entry.id).await;
+        assert!(matches!(rejected, Err(Error::LocalChanges)));
+        assert!(linked_path.join("only-linked.txt").exists());
+        fs::remove_file(linked_path.join("only-linked.txt")).unwrap();
+        let list = advanced::worktrees(&session).await.unwrap();
+        let linked_id = list
+            .entries
+            .iter()
+            .find(|item| item.branch.as_deref() == Some("refs/heads/linked"))
+            .unwrap()
+            .id;
+        let result = advanced::remove_worktree_session(&session, &list.version, linked_id)
+            .await
+            .unwrap();
+        assert_eq!(result.entries.len(), 1);
+        assert!(!linked_path.exists());
+    });
+}
+
+#[test]
+#[ignore = "manual H5 performance baseline; set GITKRAFT_H5_LARGE=1 for the large fixture"]
+fn measure_h5_history_and_file_queries_in_a_synthetic_repository() {
+    tauri::async_runtime::block_on(async {
+        fn summary(mut samples: Vec<Duration>) -> (Duration, Duration) {
+            samples.sort_unstable();
+            let median = samples[samples.len() / 2];
+            let p95 = samples[(samples.len() * 95).div_ceil(100) - 1];
+            (median, p95)
+        }
+
+        let fixture = Fixture::new();
+        let large_sample = std::env::var_os("GITKRAFT_H5_LARGE").is_some();
+        let commit_count = std::env::var("GITKRAFT_H5_COMMITS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(10_000usize);
+        let tracked_file_count = std::env::var("GITKRAFT_H5_FILES")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(5_001usize);
+        assert!(commit_count >= 3);
+        assert!(tracked_file_count >= if large_sample { 2 } else { 1 });
+
+        let main_updates = if large_sample {
+            commit_count - 3
+        } else {
+            commit_count - 1
+        };
+        let sample_path = if large_sample {
+            "history/sample.txt"
+        } else {
+            "sample.txt"
+        };
+        let sample_blob_count = main_updates + 1;
+        let mut stream = String::with_capacity(commit_count * 180 + tracked_file_count * 50);
+        eprintln!(
+            "H5 fixture: building fast-import data for {commit_count} commits and {tracked_file_count} files"
+        );
+        for index in 0..sample_blob_count {
+            let mark = index + 1;
+            let content = format!("version {index}\n");
+            stream.push_str(&format!(
+                "blob\nmark :{mark}\ndata {}\n{}\n",
+                content.len(),
+                content
+            ));
+        }
+        let merge_base_blob = if large_sample {
+            let mark = commit_count - 1;
+            let content = "base\n";
+            stream.push_str(&format!(
+                "blob\nmark :{mark}\ndata {}\n{}\n",
+                content.len(),
+                content
+            ));
+            let mark = commit_count;
+            let content = "merged side branch\n";
+            stream.push_str(&format!(
+                "blob\nmark :{mark}\ndata {}\n{}\n",
+                content.len(),
+                content
+            ));
+            Some((commit_count - 1, commit_count))
+        } else {
+            None
+        };
+        let first_commit = commit_count + 1;
+        let subject = "H5 base";
+        stream.push_str(&format!(
+            "commit refs/heads/main\nmark :{first_commit}\nauthor Fixture <fixture@example.invalid> 1700000000 +0000\ncommitter Fixture <fixture@example.invalid> 1700000000 +0000\ndata {}\n{}\n",
+            subject.len(),
+            subject
+        ));
+        stream.push_str(&format!("M 100644 :1 {sample_path}\n"));
+        if let Some((base_blob, _)) = merge_base_blob {
+            stream.push_str(&format!("M 100644 :{base_blob} history/merge.txt\n"));
+        }
+        let additional_files = tracked_file_count - if large_sample { 2 } else { 1 };
+        for index in 0..additional_files {
+            let path = if large_sample {
+                format!("bulk/{:03}/file-{index:05}.txt", index / 500)
+            } else {
+                format!("file-{index:05}.txt")
+            };
+            stream.push_str(&format!("M 100644 :1 {path}\n"));
+        }
+        stream.push('\n');
+        let mut parent = first_commit;
+        for index in 1..=main_updates {
+            let blob = index + 1;
+            let commit = commit_count + index + 1;
+            let subject = format!("H5 revision {index}");
+            stream.push_str(&format!(
+                "commit refs/heads/main\nmark :{commit}\nauthor Fixture <fixture@example.invalid> 1700000000 +0000\ncommitter Fixture <fixture@example.invalid> 1700000000 +0000\ndata {}\n{}\nfrom :{parent}\nM 100644 :{blob} {sample_path}\n\n",
+                subject.len(),
+                subject
+            ));
+            parent = commit;
+        }
+
+        if let Some((_, side_blob)) = merge_base_blob {
+            let side_commit = 2 * commit_count - 1;
+            let merge_commit = 2 * commit_count;
+            let side_subject = "H5 synthetic side branch";
+            stream.push_str(&format!(
+                "commit refs/heads/h5-side\nmark :{side_commit}\nauthor Fixture <fixture@example.invalid> 1700000000 +0000\ncommitter Fixture <fixture@example.invalid> 1700000000 +0000\ndata {}\n{}\nfrom :{first_commit}\nM 100644 :{side_blob} history/merge.txt\n\n",
+                side_subject.len(),
+                side_subject
+            ));
+            let merge_subject = "H5 synthetic merge";
+            stream.push_str(&format!(
+                "commit refs/heads/main\nmark :{merge_commit}\nauthor Fixture <fixture@example.invalid> 1700000000 +0000\ncommitter Fixture <fixture@example.invalid> 1700000000 +0000\ndata {}\n{}\nfrom :{parent}\nmerge :{side_commit}\nM 100644 :{side_blob} history/merge.txt\n\n",
+                merge_subject.len(),
+                merge_subject
+            ));
+        }
+
+        eprintln!(
+            "H5 fixture: importing {commit_count} commits and {tracked_file_count} tracked files ({}-byte fast-import stream)",
+            stream.len()
+        );
+
+        let mut command = Command::new(crate::git::executable().unwrap());
+        command
+            .current_dir(&fixture.0)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", fixture.0.join("no-global-config"))
+            .args(["fast-import", "--quiet"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stream.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "fast-import failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        eprintln!("H5 fixture: fast-import completed; checking repository dimensions");
+
+        assert_eq!(
+            fixture
+                .git(&["rev-list", "--count", "main"])
+                .trim()
+                .parse::<usize>()
+                .unwrap(),
+            commit_count
+        );
+        assert_eq!(
+            fixture
+                .git(&["ls-tree", "-r", "--name-only", "-z", "main"])
+                .split('\0')
+                .filter(|path| !path.is_empty())
+                .count(),
+            tracked_file_count
+        );
+
+        if large_sample {
+            assert_eq!(
+                fixture
+                    .git(&["rev-list", "--merges", "--count", "main"])
+                    .trim(),
+                "1"
+            );
+            fixture.git(&["reset", "--hard", "main"]);
+            for index in 0..1_000 {
+                let path = format!("bulk/{:03}/file-{index:05}.txt", index / 500);
+                fs::write(fixture.0.join(path), format!("modified {index}\n")).unwrap();
+            }
+        }
+
+        eprintln!("H5 fixture ready; starting warm backend queries");
+
+        let warmup = fixture.open().await;
+        warmup.git.close();
+        let mut open_samples = Vec::new();
+        for _ in 0..30 {
+            let start = Instant::now();
+            let session = fixture.open().await;
+            open_samples.push(start.elapsed());
+            session.git.close();
+        }
+        let session = fixture.open().await;
+        let mut status_samples = Vec::new();
+        let status = status::read(&session).await.unwrap();
+        assert_eq!(
+            status.files.len(),
+            if large_sample {
+                1_000
+            } else {
+                tracked_file_count
+            }
+        );
+        let _ = status::read(&session).await.unwrap();
+        for _ in 0..30 {
+            let start = Instant::now();
+            let _ = status::read(&session).await.unwrap();
+            status_samples.push(start.elapsed());
+        }
+        let _ = history::list(&session, None, None).await.unwrap();
+        let mut graph_samples = Vec::new();
+        for _ in 0..30 {
+            let start = Instant::now();
+            let _ = history::list(&session, None, None).await.unwrap();
+            graph_samples.push(start.elapsed());
+        }
+        let page = history::list(&session, None, None).await.unwrap();
+        let latest = serde_json::to_value(page).unwrap()["rows"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let file_commit = if large_sample {
+            fixture.git(&["rev-parse", "HEAD^"]).trim().to_owned()
+        } else {
+            latest
+        };
+        let commit = history::commit(&session, &file_commit, None).await.unwrap();
+        let file = commit.files.first().unwrap();
+        let file_context = advanced::FileContext::Commit {
+            version: commit.version,
+            file_id: file.id,
+        };
+        let mut file_history_samples = Vec::new();
+        let file_history = advanced::file_history(&session, file_context.clone(), None)
+            .await
+            .unwrap();
+        for _ in 0..30 {
+            let start = Instant::now();
+            let _ = advanced::file_history(&session, file_context.clone(), None)
+                .await
+                .unwrap();
+            file_history_samples.push(start.elapsed());
+        }
+        assert_eq!(file_history.rows.len(), 100);
+        let blame = advanced::blame(&session, &file_context).await.unwrap();
+        assert_eq!(blame.lines.len(), 1);
+        let mut blame_samples = Vec::new();
+        for _ in 0..30 {
+            let start = Instant::now();
+            let _ = advanced::blame(&session, &file_context).await.unwrap();
+            blame_samples.push(start.elapsed());
+        }
+        let reflog = advanced::reflog(&session, None).await.unwrap();
+        let mut reflog_samples = Vec::new();
+        for _ in 0..30 {
+            let start = Instant::now();
+            let _ = advanced::reflog(&session, None).await.unwrap();
+            reflog_samples.push(start.elapsed());
+        }
+        let worktrees = advanced::worktrees(&session).await.unwrap();
+        let mut worktree_samples = Vec::new();
+        for _ in 0..30 {
+            let start = Instant::now();
+            let _ = advanced::worktrees(&session).await.unwrap();
+            worktree_samples.push(start.elapsed());
+        }
+        assert!(!reflog.entries.is_empty());
+        assert_eq!(worktrees.entries.len(), 1);
+        let open_summary = summary(open_samples);
+        let status_summary = summary(status_samples);
+        let graph_summary = summary(graph_samples);
+        let file_history_summary = summary(file_history_samples);
+        let blame_summary = summary(blame_samples);
+        let reflog_summary = summary(reflog_samples);
+        let worktree_summary = summary(worktree_samples);
+        eprintln!(
+            "H5 {} commits / {} files; 30 warm samples; med/p95 open={:?}/{:?}, status={:?}/{:?}, graph100={:?}/{:?}, file_history100={:?}/{:?}, blame={:?}/{:?}, reflog={:?}/{:?}, worktrees={:?}/{:?}",
+            commit_count,
+            tracked_file_count,
+            open_summary.0,
+            open_summary.1,
+            status_summary.0,
+            status_summary.1,
+            graph_summary.0,
+            graph_summary.1,
+            file_history_summary.0,
+            file_history_summary.1,
+            blame_summary.0,
+            blame_summary.1,
+            reflog_summary.0,
+            reflog_summary.1,
+            worktree_summary.0,
+            worktree_summary.1,
+        );
+    });
+}
+
+#[test]
+fn file_history_follows_renames_and_blame_attributes_lines() {
+    tauri::async_runtime::block_on(async {
+        let fixture = Fixture::new();
+        fixture.write(
+            "old name.txt",
+            b"first line\nsecond line\nthird line\nfourth line\n",
+        );
+        fixture.git(&["add", "old name.txt"]);
+        fixture.git(&["commit", "-m", "initial file"]);
+        let initial = fixture.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        fixture.git(&["mv", "old name.txt", "new name.txt"]);
+        fixture.write(
+            "new name.txt",
+            b"first line\nchanged line\nthird line\nfourth line\n",
+        );
+        fixture.git(&["add", "new name.txt"]);
+        fixture.git(&["commit", "-m", "rename and edit"]);
+        let latest = fixture.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        let session = fixture.open().await;
+        let commit = history::commit(&session, &latest, None).await.unwrap();
+        let file = commit.files.first().unwrap();
+        let context = advanced::FileContext::Commit {
+            version: commit.version,
+            file_id: file.id,
+        };
+        let page = advanced::file_history(&session, context, None)
+            .await
+            .unwrap();
+        assert_eq!(page.rows.len(), 2);
+        assert_eq!(page.rows[0].id, latest);
+        assert_eq!(page.rows[1].id, initial);
+
+        let commit = history::commit(&session, &latest, None).await.unwrap();
+        let blame = advanced::blame(
+            &session,
+            &advanced::FileContext::Commit {
+                version: commit.version,
+                file_id: commit.files[0].id,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(blame.lines.len(), 4);
+        assert_eq!(blame.lines[0].content, "first line");
+        assert_eq!(blame.lines[1].content, "changed line");
+        assert_eq!(blame.lines[0].id, initial);
+        assert_eq!(blame.lines[1].id, latest);
     });
 }
 

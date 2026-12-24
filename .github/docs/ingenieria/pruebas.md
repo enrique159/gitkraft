@@ -61,7 +61,13 @@ Las pruebas de Vue comprueban la carga al desplegar, el filtro sin coincidencias
 
 Las pruebas Rust con Git real preparan dos hunks separados y verifican stage, unstage y descarte parcial; un cambio externo invalida el parche y conserva índice y disco. La lectura por ventanas de un archivo grande no pierde ni repite bytes. El flujo de stash guarda staged y unstaged, excluye los archivos sin seguimiento por defecto, permite incluirlos explícitamente, restaura con `--index` y elimina solo tras otra revisión. También verifica merge divergente, bloqueo por cambios rastreados, rebase interrumpido, reapertura y continuación o aborto después de revisar. Cherry-pick y revert crean el commit esperado. Amend prueba archivos staged sin cambiar el mensaje y cambio de mensaje conservando lo que queda staged. Vue comprueba revisión antes de aplicar o descartar un hunk, confirmación del stash, restauración staged/unstaged por defecto y guardado de texto separado de marcar resuelto.
 
-En la última ejecución automatizada: Vue 26/26 y Rust 27/27 pruebas ejecutables; queda una medición manual ignorada.
+En la última ejecución automatizada: Vue 28/28 y Rust 31/31 pruebas ejecutables; quedan dos mediciones manuales ignoradas.
+
+### H5 · Operaciones avanzadas
+
+Rust usa repositorios Git temporales para verificar que una entrada del reflog se recupera en una rama nueva sin mover HEAD; soft, mixed y hard actualizan el destino esperado; el historial sigue un renombre; blame asigna líneas a sus commits; los worktrees aíslan archivos y bloquean la retirada cuando hay contenido local. Las preferencias conservan atajos tras recargar, rechazan combinaciones duplicadas y aceptan solo teclas soportadas. Vue comprueba captura, uso de un atajo personalizado y rechazo de un atajo repetido. La última ejecución pasó 28/28 pruebas de Vue y 31/31 pruebas Rust ejecutables.
+
+La medición manual de release, con Git 2.47.1 en macOS arm64, usó 30 repeticiones calientes sobre 10 000 commits y 5 001 archivos. Mediana/p95: abrir sesión 18,1/18,7 ms; consultar estado 15,4/15,8 ms; primera página de 100 commits 45,9/48,7 ms; primera página de 100 commits por archivo 64,0/65,3 ms; blame de una línea 6,6/9,9 ms; reflog 15,1/15,5 ms; lista de un worktree 13,8/14,1 ms. Son tiempos del backend que incluyen subprocesos Git, sin transporte IPC ni renderizado. La muestra grande de 100 000 commits y 50 000 archivos no se completó en un tiempo razonable y no se considera verificada.
 
 ### Paquete de escritorio de H4
 
@@ -77,6 +83,12 @@ El 24 de diciembre de 2026 se generó GitKraft 0.1.0 con `npm run bundle -- --bu
 | Teclado y temas | Se revisaron recuperación y conflictos binarios en temas claro y oscuro, con foco visible al navegar con Tab. |
 
 Todos los recorridos se hicieron en repositorios sintéticos temporales desde el paquete nativo. La medición manual ignorada no formó parte de esta matriz.
+
+### Paquete local de H5
+
+El 24 de diciembre de 2026, en macOS arm64, se generaron `GitKraft.app` de 9,47 MiB y `GitKraft_0.1.0_aarch64.dmg` de 4,33 MiB desde el árbol de trabajo de H5. Tauri requirió ejecutar el empaquetado fuera del sandbox para iniciar FSEvents sobre `src-tauri/Cargo.toml`. Se abrió el `.app` generado, se confirmó el diagnóstico de Git y se revisaron los tres atajos predeterminados en Configuración. No se abrió el repositorio de desarrollo ni se cambió su estado.
+
+El empaquetado usó `--no-sign`. La instalación desde el DMG, la firma, la notarización y las pruebas en un entorno limpio quedan pendientes; por eso H5 aún no declara una distribución estable.
 
 ## Repositorios de prueba
 

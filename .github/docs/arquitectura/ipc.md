@@ -16,6 +16,7 @@ Cada comando Tauri debe estar declarado en la generación de permisos de `src-ta
 | `get_app_settings`                                       | Sin argumentos                                                         | Identidad global de GitKraft, preferencia de recientes y hasta diez ubicaciones recordadas                               |
 | `set_remember_repositories`                              | `remember`, `repoId` opcional                                          | Preferencia y lista resultantes; al desactivar se borra la lista                                                         |
 | `set_global_identity`                                    | Nombre y correo                                                        | Identidad global de GitKraft y ajustes actualizados                                                                      |
+| `set_shortcut` | Acción (`openRepository`, `searchHistory` o `createCommit`) y combinación canónica | Ajustes actualizados. Rust limita las teclas aceptadas y rechaza combinaciones duplicadas |
 | `open_recent_repository`                                 | `id` de la lista vigente                                               | `null` al cancelar la confianza o sesión nueva tras revalidar alcance                                                    |
 | `remove_recent_repository` / `clear_recent_repositories` | `id` o sin argumentos                                                  | Estado actualizado de la lista                                                                                           |
 | `close_repository`                                       | `repoId`                                                               | Libera la sesión si coincide con la activa                                                                               |
@@ -37,6 +38,13 @@ Cada comando Tauri debe estar declarado en la generación de permisos de `src-ta
 | `preview_exchange` | `request` con sesión, inventario esperado, remoto, referencias y `forPush` | Hasta veinte commits por lado según las referencias locales conocidas |
 | `search_history` | `repoId`, `term`, `cursor` opcional | Página de coincidencias y cursor independiente del grafo. Puede devolver una página vacía con cursor |
 | `compare_revisions` | `repoId`, `base` y `target` con identificadores completos | Revisión base, destino, versión y archivos de la comparación |
+| `list_file_history` | `repoId`, contexto de archivo versionado (`status` o `commit`) y `cursor` opcional | Página de 100 commits que tocaron la ruta; `--follow` conserva el recorrido de renombres |
+| `blame_file` | `repoId` y contexto de archivo versionado | Hasta 2 000 líneas con commit, autor y fecha; el resultado indica si llegó al límite |
+| `list_reflog` | `repoId` y `cursor` opcional | Página de 100 entradas locales, vinculada a la instantánea de referencias |
+| `list_worktrees` | `repoId` | Lista versionada de worktrees enlazados, con rama, estado limpio y disponibilidad |
+| `create_worktree` | `repoId`, versión, nombre de carpeta y rama nueva | Lista actualizada o `null` al cancelar; Rust solicita ubicación y confirmación nativas |
+| `open_worktree` | `repoId`, versión e ID de la entrada | Nueva sesión después de verificar que comparte los metadatos del repositorio |
+| `remove_worktree` | `repoId`, versión e ID de la entrada | Lista actualizada después de volver a comprobar alcance, versión y limpieza |
 
 `side` admite `index`, `worktree`, `untracked`, `conflict`, `commit` y `comparison`. `fileId` se resuelve dentro de la instantánea correspondiente. `blocks` admite de uno a cuatro; `offset` permite solicitar otra ventana del flujo de diff. Los IDs de fragmento solo se devuelven con el parche completo y exacto. Las sesiones se limitan a la ventana principal. Un cambio de repositorio cancela las lecturas de la sesión anterior. Una transferencia explícita ya iniciada conserva la ubicación original y emite progreso asociado a esa operación. Los fallos de lectura devuelven un código sin salida del subproceso. El modo web usa datos sintéticos en memoria.
 
@@ -82,6 +90,8 @@ Si el archivo en disco cambió, rechazar la petición antes de modificar el índ
 - Las operaciones de H4 aceptan acciones enumeradas, no comandos ni argumentos Git libres. Requieren commit o stash de cambios rastreados antes de integrar; los stashes se vuelven a validar por ID y conservan su estado original al aplicar.
 - La resolución de conflicto vuelve a comprobar el estado, la revisión de disco y la ruta. Guardar texto no marca el conflicto resuelto; esa acción actualiza el índice por separado.
 - Un cursor pertenece a la consulta y a la instantánea que lo originaron. Limitarlo en Rust, invalidarlo al cambiar filtros y rechazar valores desconocidos. Separar la versión del estado local de la del historial para no reiniciar el grafo en cada edición.
+- El historial por archivo y el reflog limitan cada página a 100 entradas. Blame acota la salida a 4 MiB y 2 000 líneas. Los cursores quedan vinculados al archivo y al estado de referencias revisados.
+- Las acciones de worktree reciben IDs de una lista versionada, nunca rutas arbitrarias para abrir o retirar. Antes de retirar, Rust vuelve a inspeccionar el alcance y exige una copia limpia; los archivos sin seguimiento e ignorados cuentan como cambios.
 - El cliente ignora resultados de otra sesión o selección anterior. Tras una mutación cuya respuesta se perdió, consultar el estado antes de permitir un nuevo intento.
 - Los identificadores de objetos Git son cadenas completas y opacas. Los identificadores abreviados, rutas visibles y textos traducidos sirven para presentación.
 

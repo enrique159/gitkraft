@@ -52,6 +52,14 @@ pub enum Action {
         message: Option<String>,
         include_index: bool,
     },
+    RecoverBranch {
+        name: String,
+        id: String,
+    },
+    Reset {
+        mode: String,
+        id: String,
+    },
     Continue,
     Abort,
 }
@@ -612,6 +620,118 @@ async fn prepare(
             } else {
                 p.command.push("--no-edit".into());
             }
+        }
+        Action::RecoverBranch { name, id } => {
+            if name.len() > 255 {
+                return Err(Error::InvalidRequest);
+            }
+            let id = oid(id.as_bytes())?;
+            let valid = s.run(&["check-ref-format", "--branch", name], 4096).await?;
+            if valid.code != Some(0) || valid.truncated {
+                return Err(Error::InvalidRequest);
+            }
+            let reference = format!("refs/heads/{name}");
+            let existing = s
+                .run(&["show-ref", "--verify", "--quiet", &reference], 128)
+                .await?;
+            match existing.code {
+                Some(1) => {}
+                Some(0) => return Err(Error::InvalidRequest),
+                _ => return Err(Error::GitFailed),
+            }
+            let revision = format!("{id}^{{commit}}");
+            let resolved = s
+                .run(
+                    &["rev-parse", "--verify", "--end-of-options", &revision],
+                    128,
+                )
+                .await?
+                .complete()?;
+            if oid(trim_newline(&resolved))? != id {
+                return Err(Error::StateChanged);
+            }
+            p.target = Some(format!("{name} · {id}"));
+            p.sections.push(Section {
+                title: "Rama nueva".into(),
+                content: format!(
+                    "{name} apuntará a {id}. La rama actual, el índice y los archivos se conservan."
+                ),
+                truncated: false,
+            });
+            p.command.extend(args(&["branch", name, &id]));
+        }
+        Action::Reset { mode, id } => {
+            let id = oid(id.as_bytes())?;
+            let git_mode = match mode.as_str() {
+                "soft" => "--soft",
+                "mixed" => "--mixed",
+                "hard" => "--hard",
+                _ => return Err(Error::InvalidRequest),
+            };
+            if now.branch.is_none() {
+                return Err(Error::BranchBlocked);
+            }
+            let revision = format!("{id}^{{commit}}");
+            let resolved = s
+                .run(
+                    &["rev-parse", "--verify", "--end-of-options", &revision],
+                    128,
+                )
+                .await?
+                .complete()?;
+            if oid(trim_newline(&resolved))? != id {
+                return Err(Error::StateChanged);
+            }
+            if id == head {
+                return Err(Error::NoChanges);
+            }
+            check_destinations(s, head, &id).await?;
+            if mode == "hard" && !now.files.is_empty() {
+                return Err(Error::LocalChanges);
+            }
+            p.published = published(s, head).await?;
+            p.target = Some(format!("{git_mode} · {id}"));
+            match mode.as_str() {
+                "soft" => {
+                    p.sections.push(
+                        section(
+                            s,
+                            "Índice después del reset soft",
+                            &["diff", "--cached", &id],
+                        )
+                        .await?,
+                    );
+                    p.sections
+                        .push(section(s, "Cambios unstaged que se conservan", &["diff"]).await?);
+                    p.excluded.extend(
+                        now.files
+                            .iter()
+                            .filter(|file| file.untracked)
+                            .map(|file| file.path.clone()),
+                    );
+                }
+                "mixed" => {
+                    p.sections.push(
+                        section(
+                            s,
+                            "Cambios unstaged después del reset mixed",
+                            &["diff", &id],
+                        )
+                        .await?,
+                    );
+                    p.excluded.extend(
+                        now.files
+                            .iter()
+                            .filter(|file| file.untracked)
+                            .map(|file| file.path.clone()),
+                    );
+                }
+                "hard" => p.sections.push(
+                    section(s, "Cambios del directorio de trabajo", &["diff", head, &id]).await?,
+                ),
+                _ => return Err(Error::InvalidRequest),
+            }
+            p.command.extend(args(&["reset", git_mode, &id]));
         }
         Action::Continue | Action::Abort => {
             let op = now

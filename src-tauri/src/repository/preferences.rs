@@ -10,6 +10,66 @@ const MAX_RECENTS: usize = 10;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ShortcutBindings {
+    pub open_repository: String,
+    pub search_history: String,
+    pub create_commit: String,
+}
+
+impl Default for ShortcutBindings {
+    fn default() -> Self {
+        Self {
+            open_repository: "Mod+O".into(),
+            search_history: "Mod+F".into(),
+            create_commit: "Mod+Enter".into(),
+        }
+    }
+}
+
+impl ShortcutBindings {
+    fn values(&self) -> [&str; 3] {
+        [
+            &self.open_repository,
+            &self.search_history,
+            &self.create_commit,
+        ]
+    }
+
+    fn valid(&self) -> bool {
+        let values = self.values();
+        values.iter().all(|value| valid_shortcut(value))
+            && values[0] != values[1]
+            && values[0] != values[2]
+            && values[1] != values[2]
+    }
+}
+
+fn valid_shortcut(value: &str) -> bool {
+    let parts = value.split('+').collect::<Vec<_>>();
+    if !(2..=4).contains(&parts.len()) || parts[0] != "Mod" {
+        return false;
+    }
+    let mut last_modifier = 0;
+    for modifier in &parts[1..parts.len() - 1] {
+        let rank = match *modifier {
+            "Shift" => 1,
+            "Alt" => 2,
+            _ => return false,
+        };
+        if rank <= last_modifier {
+            return false;
+        }
+        last_modifier = rank;
+    }
+    let key = parts[parts.len() - 1];
+    key == "Enter"
+        || key == "Space"
+        || (key.len() == 1 && key.as_bytes()[0].is_ascii_uppercase())
+        || (key.len() == 1 && key.as_bytes()[0].is_ascii_digit())
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Saved {
     #[serde(default = "remember_by_default")]
     remember_repositories: bool,
@@ -17,6 +77,8 @@ struct Saved {
     identity: Identity,
     #[serde(default)]
     repositories: Vec<SavedRepository>,
+    #[serde(default)]
+    shortcuts: ShortcutBindings,
 }
 
 impl Default for Saved {
@@ -25,6 +87,7 @@ impl Default for Saved {
             remember_repositories: true,
             identity: Identity::default(),
             repositories: Vec::new(),
+            shortcuts: ShortcutBindings::default(),
         }
     }
 }
@@ -55,6 +118,7 @@ pub struct AppSettings {
     pub remember_repositories: bool,
     pub repositories: Vec<RecentRepository>,
     pub identity: Identity,
+    pub shortcuts: ShortcutBindings,
 }
 
 pub struct Preferences {
@@ -71,6 +135,9 @@ impl Preferences {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         saved.repositories.truncate(MAX_RECENTS);
+        if !saved.shortcuts.valid() {
+            saved.shortcuts = ShortcutBindings::default();
+        }
         Self {
             path,
             saved: Mutex::new(saved),
@@ -96,7 +163,33 @@ impl Preferences {
                 })
                 .collect(),
             identity: saved.identity.clone(),
+            shortcuts: saved.shortcuts.clone(),
         }
+    }
+
+    pub async fn set_shortcut(
+        &self,
+        action: String,
+        shortcut: String,
+    ) -> Result<AppSettings, Error> {
+        if !valid_shortcut(&shortcut) {
+            return Err(Error::InvalidRequest);
+        }
+        let mut saved = self.saved.lock().await;
+        let mut next = saved.shortcuts.clone();
+        match action.as_str() {
+            "openRepository" => next.open_repository = shortcut,
+            "searchHistory" => next.search_history = shortcut,
+            "createCommit" => next.create_commit = shortcut,
+            _ => return Err(Error::InvalidRequest),
+        }
+        if !next.valid() {
+            return Err(Error::InvalidRequest);
+        }
+        saved.shortcuts = next;
+        self.persist(&saved)?;
+        drop(saved);
+        Ok(self.settings().await)
     }
 
     pub async fn set_identity(&self, name: String, email: String) -> Result<AppSettings, Error> {
@@ -239,5 +332,64 @@ fn decode_path(value: &str) -> Result<PathBuf, Error> {
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
             .collect::<Vec<_>>();
         Ok(PathBuf::from(std::ffi::OsString::from_wide(&wide)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{valid_shortcut, Preferences};
+    use std::{fs, time::SystemTime};
+
+    #[test]
+    fn accepts_only_supported_canonical_shortcuts() {
+        for shortcut in [
+            "Mod+O",
+            "Mod+Shift+Alt+P",
+            "Mod+8",
+            "Mod+Enter",
+            "Mod+Space",
+        ] {
+            assert!(valid_shortcut(shortcut), "{shortcut}");
+        }
+        for shortcut in [
+            "O",
+            "Ctrl+O",
+            "Mod+Alt+Shift+P",
+            "Mod+Mod+O",
+            "Mod+Escape",
+            "Mod+O+P",
+        ] {
+            assert!(!valid_shortcut(shortcut), "{shortcut}");
+        }
+    }
+
+    #[test]
+    fn shortcut_changes_persist_and_reject_conflicts() {
+        tauri::async_runtime::block_on(async {
+            let stamp = SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let directory = std::env::temp_dir().join(format!(
+                "gitkraft-preferences-{}-{stamp}",
+                std::process::id()
+            ));
+            fs::create_dir(&directory).unwrap();
+            let path = directory.join("preferences.json");
+            let preferences = Preferences::load(path.clone());
+            let updated = preferences
+                .set_shortcut("searchHistory".into(), "Mod+Shift+F".into())
+                .await
+                .unwrap();
+            assert_eq!(updated.shortcuts.search_history, "Mod+Shift+F");
+            assert!(preferences
+                .set_shortcut("createCommit".into(), "Mod+Shift+F".into())
+                .await
+                .is_err());
+            let loaded = Preferences::load(path).settings().await;
+            assert_eq!(loaded.shortcuts.search_history, "Mod+Shift+F");
+            assert_eq!(loaded.shortcuts.create_commit, "Mod+Enter");
+            fs::remove_dir_all(directory).unwrap();
+        });
     }
 }

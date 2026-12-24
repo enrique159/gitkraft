@@ -22,8 +22,10 @@ import {
   removeRecentRepository,
   setGlobalIdentity,
   setRememberRepositories,
+  setShortcut,
   type AppSettings,
   type Repository,
+  type ShortcutAction,
 } from "./shared/ipc/repository";
 import RepositoryView from "./features/repositories/RepositoryView.vue";
 import WelcomeView from "./features/repositories/WelcomeView.vue";
@@ -50,6 +52,11 @@ const recents = shallowRef<AppSettings>({
   rememberRepositories: true,
   repositories: [],
   identity: { name: null, email: null },
+  shortcuts: {
+    openRepository: "Mod+O",
+    searchHistory: "Mod+F",
+    createCommit: "Mod+Enter",
+  },
 });
 const opening = ref(false);
 const recentBusy = ref(false);
@@ -58,6 +65,8 @@ const identityEmail = ref("");
 const identityBusy = ref(false);
 const settingsError = ref("");
 const settingsNotice = ref("");
+const shortcutBusy = ref(false);
+const captureAction = ref<ShortcutAction>();
 const error = ref("");
 const mac = navigator.platform.startsWith("Mac");
 const app = ref<HTMLElement>();
@@ -235,19 +244,114 @@ async function close() {
     error.value = repositoryError(reason);
   }
 }
+async function openWorktree(selected: Repository) {
+  repository.value = selected;
+  await refreshRecents();
+  await nextTick();
+  app.value?.querySelector<HTMLElement>(".repo-nav button")?.focus();
+}
 function shortcut(event: KeyboardEvent) {
-  if (
-    event.defaultPrevented ||
-    event.isComposing ||
-    event.shiftKey ||
-    event.altKey ||
-    event.key.toLowerCase() !== "o" ||
-    !(mac ? event.metaKey : event.ctrlKey) ||
-    help.value?.open
-  )
-    return;
+  if (event.defaultPrevented || event.isComposing || event.repeat) return;
+  if (document.querySelector("dialog[open]")) return;
+  const bindings = recents.value.shortcuts;
+  const action = (Object.keys(bindings) as ShortcutAction[]).find((key) =>
+    shortcutMatches(event, bindings[key]),
+  );
+  if (!action) return;
   event.preventDefault();
-  if (!event.repeat) void open();
+  if (action === "openRepository") void open();
+  else
+    window.dispatchEvent(
+      new CustomEvent("gitkraft:shortcut", { detail: action }),
+    );
+}
+function shortcutMatches(event: KeyboardEvent, binding: string) {
+  const parts = binding.split("+");
+  const key =
+    event.key === " "
+      ? "Space"
+      : event.key.length === 1
+        ? event.key.toUpperCase()
+        : event.key;
+  return (
+    (mac ? event.metaKey : event.ctrlKey) &&
+    event.shiftKey === parts.includes("Shift") &&
+    event.altKey === parts.includes("Alt") &&
+    key === parts.at(-1)
+  );
+}
+function displayShortcut(binding: string) {
+  return binding
+    .split("+")
+    .map((part) => {
+      if (part === "Mod") return mac ? "⌘" : "Ctrl";
+      if (part === "Shift") return mac ? "⇧" : "Shift";
+      if (part === "Alt") return mac ? "⌥" : "Alt";
+      if (part === "Enter") return mac ? "↵" : "Enter";
+      if (part === "Space") return "Espacio";
+      return part;
+    })
+    .join(" + ");
+}
+function beginShortcutCapture(action: ShortcutAction) {
+  captureAction.value = action;
+  settingsError.value =
+    "Pulsa Mod (⌘ o Ctrl) y una tecla para asignar el atajo.";
+  settingsNotice.value = "";
+}
+async function captureShortcut(event: KeyboardEvent) {
+  const action = captureAction.value;
+  if (!action) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === "Escape") {
+    captureAction.value = undefined;
+    settingsError.value = "";
+    return;
+  }
+  if (["Meta", "Control", "Shift", "Alt"].includes(event.key)) return;
+  const key =
+    event.key === " "
+      ? "Space"
+      : event.key.length === 1
+        ? event.key.toUpperCase()
+        : event.key;
+  if (
+    !(mac ? event.metaKey : event.ctrlKey) ||
+    !(/^[A-Z0-9]$/.test(key) || key === "Enter" || key === "Space")
+  ) {
+    settingsError.value =
+      "Usa ⌘/Ctrl, opcionalmente Shift o Alt, y una letra, número, Espacio o Intro.";
+    return;
+  }
+  const binding = [
+    "Mod",
+    ...(event.shiftKey ? ["Shift"] : []),
+    ...(event.altKey ? ["Alt"] : []),
+    key,
+  ].join("+");
+  if (
+    Object.entries(recents.value.shortcuts).some(
+      ([other, assigned]) => other !== action && assigned === binding,
+    )
+  ) {
+    settingsError.value = "Esa combinación ya está asignada a otra acción.";
+    return;
+  }
+  shortcutBusy.value = true;
+  settingsError.value = "";
+  try {
+    recents.value = await setShortcut(action, binding);
+    settingsNotice.value = "Atajo guardado.";
+    captureAction.value = undefined;
+  } catch (reason) {
+    settingsError.value = repositoryError(
+      reason,
+      "No se pudo guardar el atajo. Comprueba que no esté asignado a otra acción.",
+    );
+  } finally {
+    shortcutBusy.value = false;
+  }
 }
 onMounted(() => window.addEventListener("keydown", shortcut));
 onUnmounted(() => window.removeEventListener("keydown", shortcut));
@@ -324,8 +428,10 @@ onMounted(refreshRecents);
       :error="error"
       :desktop="git.state !== 'preview'"
       :identity-configured="!!recents.identity.name && !!recents.identity.email"
+      :shortcuts="recents.shortcuts"
       @open="open"
       @close="close"
+      @worktree-opened="openWorktree"
       :report-progress="transfer"
     />
     <WelcomeView
@@ -434,7 +540,11 @@ onMounted(refreshRecents);
       ref="settingsDialog"
       class="settings-dialog"
       aria-labelledby="settings-title"
-      @close="settingsButton?.focus()"
+      @keydown.capture="captureShortcut"
+      @close="
+        captureAction = undefined;
+        settingsButton?.focus();
+      "
     >
       <form @submit.prevent="saveGlobalIdentity">
         <button
@@ -501,6 +611,61 @@ onMounted(refreshRecents);
             Recordar repositorios recientes en este dispositivo
           </label>
           <p>Al desactivarlo, se borran las ubicaciones guardadas.</p>
+        </section>
+        <section class="settings-group" aria-labelledby="settings-shortcuts">
+          <h3 id="settings-shortcuts">Atajos de teclado</h3>
+          <p>
+            Los cambios se guardan en este dispositivo. Mod equivale a ⌘ en Mac
+            y Ctrl en otras plataformas.
+          </p>
+          <div class="shortcut-setting">
+            <span>Abrir repositorio</span>
+            <button
+              class="control"
+              type="button"
+              :disabled="shortcutBusy || git.state === 'preview'"
+              :aria-label="`Cambiar atajo para abrir repositorio, actual ${displayShortcut(recents.shortcuts.openRepository)}`"
+              @click="beginShortcutCapture('openRepository')"
+            >
+              {{
+                captureAction === "openRepository"
+                  ? "Pulsa combinación…"
+                  : displayShortcut(recents.shortcuts.openRepository)
+              }}
+            </button>
+          </div>
+          <div class="shortcut-setting">
+            <span>Buscar en historial</span>
+            <button
+              class="control"
+              type="button"
+              :disabled="shortcutBusy || git.state === 'preview'"
+              :aria-label="`Cambiar atajo para buscar en historial, actual ${displayShortcut(recents.shortcuts.searchHistory)}`"
+              @click="beginShortcutCapture('searchHistory')"
+            >
+              {{
+                captureAction === "searchHistory"
+                  ? "Pulsa combinación…"
+                  : displayShortcut(recents.shortcuts.searchHistory)
+              }}
+            </button>
+          </div>
+          <div class="shortcut-setting">
+            <span>Confirmar índice</span>
+            <button
+              class="control"
+              type="button"
+              :disabled="shortcutBusy || git.state === 'preview'"
+              :aria-label="`Cambiar atajo para confirmar el índice, actual ${displayShortcut(recents.shortcuts.createCommit)}`"
+              @click="beginShortcutCapture('createCommit')"
+            >
+              {{
+                captureAction === "createCommit"
+                  ? "Pulsa combinación…"
+                  : displayShortcut(recents.shortcuts.createCommit)
+              }}
+            </button>
+          </div>
         </section>
         <p v-if="settingsError" class="settings-message" role="alert">
           {{ settingsError }}

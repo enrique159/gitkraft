@@ -6,6 +6,7 @@ fn main() {
         "get_app_settings",
         "set_remember_repositories",
         "set_global_identity",
+        "set_shortcut",
         "remove_recent_repository",
         "clear_recent_repositories",
         "open_recent_repository",
@@ -33,6 +34,13 @@ fn main() {
         "preview_exchange",
         "search_history",
         "compare_revisions",
+        "list_reflog",
+        "list_worktrees",
+        "create_worktree",
+        "list_file_history",
+        "blame_file",
+        "open_worktree",
+        "remove_worktree",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("invalid Tauri build configuration");

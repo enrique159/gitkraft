@@ -23,6 +23,8 @@
 
 Cmd corresponde a macOS y Ctrl a Windows y Linux. Revisar conflictos con menús nativos y tecnologías de asistencia. No interceptar escritura, composición de texto ni atajos de edición. Mostrar las combinaciones efectivas de la plataforma.
 
+GitKraft guarda tres atajos editables en preferencias locales: abrir repositorio, buscar en historial y confirmar el índice. La captura requiere Mod, permite Shift y Alt, y ofrece letras, números, Espacio e Intro. Rust valida la combinación y rechaza duplicados. Al cerrar Configuración, el foco vuelve al botón que la abrió; mientras se captura una combinación, el atajo global no se ejecuta.
+
 ## Revisión visual y asistida
 
 - Como objetivo de diseño, seguir [WCAG 2.2](https://www.w3.org/TR/WCAG22/) en lo aplicable. Buscar contraste mínimo de 4,5 a 1 en texto normal y de 3 a 1 en indicadores visuales esenciales. Verificar temas claro y oscuro, alto contraste y zoom al 200 %.

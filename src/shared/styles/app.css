@@ -344,6 +344,20 @@ kbd {
 .settings-save {
   margin-top: 12px;
 }
+.shortcut-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 38px;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13px;
+}
+.shortcut-setting button {
+  min-width: 112px;
+  text-align: center;
+}
 .settings-message {
   margin-top: 8px;
   color: var(--muted);

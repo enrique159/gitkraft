@@ -68,8 +68,19 @@ Secuencia propuesta, sin fechas comprometidas. H0 a H4 están completados en mac
 
 ## H5 · Operaciones avanzadas y distribución estable
 
-- Incorporar historial por archivo, blame, reflog, recuperación por rama, reset guiado y gestión de worktrees. Consolidar opciones de teclado y rendimiento en repositorios grandes.
-- **Salida.** Recuperar un commit desde una entrada existente del reflog sin mover la rama actual. Demostrar aislamiento entre worktrees y completar la [verificación de distribución](../ingenieria/distribucion.md) para cada plataforma anunciada.
+**Implementación funcional lista para revisión en macOS arm64. La salida del hito sigue pendiente de la firma/notarización y de medidas completas con repositorios grandes.**
+
+- [x] Consultar historial por archivo con seguimiento de renombres y blame acotado por líneas y bytes.
+- [x] Consultar el reflog por páginas y crear una rama de rescate sin mover la rama actual.
+- [x] Revisar reset soft, mixed y hard contra un destino versionado. Hard se bloquea si el estado local contiene cambios.
+- [x] Crear, abrir y retirar worktrees. Abrir verifica el repositorio común; retirar exige limpieza y vuelve a revisar el estado.
+- [x] Guardar y capturar atajos de abrir, buscar y confirmar; Rust valida y rechaza duplicados.
+- [x] Añadir pruebas Rust con Git real para reflog, rescate, los tres modos de reset, renombres, blame, aislamiento entre worktrees y rechazo de retirada con archivos locales. Añadir cobertura de interfaz para capturar y usar un atajo.
+- [x] Medir consultas backend en las muestras habitual (10 000 commits, 5 001 archivos) y grande (100 000 commits, 50 000 archivos, rama, merge y 1 000 cambios). Los resultados y la receta reproducible están en [rendimiento](../ingenieria/rendimiento.md#h5--muestra-y-límites).
+- [ ] Medir latencia de extremo a extremo y consumo en la muestra grande según la [metodología](../ingenieria/rendimiento.md). Las lecturas nuevas ya limitan página, líneas y bytes.
+- [x] Generar `.app` y `.dmg` para macOS arm64 y abrir el `.app` generado; la prueba usó el paquete sin firma.
+- [ ] Firmar, notarizar e instalar el artefacto en un entorno limpio antes de declarar distribución estable. Se requiere una identidad de firma autorizada.
+- **Salida funcional verificada.** La prueba de Rust recupera un commit del reflog en una rama nueva y confirma que HEAD no se mueve. El worktree mantiene un índice independiente y la retirada bloquea una copia sucia.
 
 ## Seguimiento
 

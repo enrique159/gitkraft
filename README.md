@@ -6,6 +6,8 @@ GitKraft permite abrir o inicializar un repositorio local, revisar sus cambios p
 
 Desde **Colaboración** puedes gestionar ramas, etiquetas y remotos, obtener cambios, integrarlos por avance directo y publicar. Para clonar, elige **Clonar repositorio** en la pantalla inicial. Para comparar revisiones o buscar en el historial disponible, abre **Historial**.
 
+GitKraft también permite consultar historial y autoría por archivo, rescatar commits desde el reflog, revisar reset soft/mixed/hard y gestionar worktrees limpios. Los atajos para abrir, buscar y confirmar se pueden cambiar en **Configuración**.
+
 ## Empezar
 
 Instala los [requisitos de desarrollo](.github/docs/ingenieria/entorno.md) y ejecuta en la raíz del proyecto
@@ -15,7 +17,7 @@ npm ci
 npm run desktop
 ```
 
-Usa Cmd + O en macOS o Ctrl + O en Windows y Linux para elegir una carpeta. Confirma la raíz y los metadatos del repositorio en el diálogo de confianza. Usa **Actualizar** para volver a consultar Git. La barra inferior indica qué versión de Git se ha detectado. El tema sigue al sistema hasta que elijas otro en la ventana.
+De forma predeterminada, usa Cmd + O en macOS o Ctrl + O en Windows y Linux para elegir una carpeta; cambia la combinación en **Configuración**. Confirma la raíz y los metadatos del repositorio en el diálogo de confianza. Usa **Actualizar** para volver a consultar Git. La barra inferior indica qué versión de Git se ha detectado. El tema sigue al sistema hasta que elijas otro en la ventana.
 
 | Comando                           | Función                                             |
 | --------------------------------- | --------------------------------------------------- |

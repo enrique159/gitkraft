@@ -114,10 +114,7 @@ defineExpose({ reveal, contains, focus: () => viewport.value?.focus() });
 <template>
   <div
     ref="viewport"
-    :class="[
-      'virtual-rows',
-      { 'virtual-rows-external': !!scrollRoot },
-    ]"
+    :class="['virtual-rows', { 'virtual-rows-external': !!scrollRoot }]"
     @scroll="updateViewport"
   >
     <div :style="{ height: `${count * rowHeight}px` }">

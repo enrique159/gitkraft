@@ -24,13 +24,13 @@ pub struct Query {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitRow {
-    id: String,
-    parents: Vec<String>,
-    subject: String,
-    author: String,
-    date: String,
-    refs: Vec<String>,
-    shallow: bool,
+    pub id: String,
+    pub parents: Vec<String>,
+    pub subject: String,
+    pub author: String,
+    pub date: String,
+    pub refs: Vec<String>,
+    pub shallow: bool,
 }
 
 #[derive(Serialize)]
@@ -218,7 +218,7 @@ impl NulFields for [u8] {
     }
 }
 
-fn parents(bytes: &[u8]) -> Result<Vec<String>, Error> {
+pub fn parents(bytes: &[u8]) -> Result<Vec<String>, Error> {
     bytes
         .split(|byte| *byte == b' ')
         .filter(|value| !value.is_empty())
@@ -229,7 +229,7 @@ fn parents(bytes: &[u8]) -> Result<Vec<String>, Error> {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitFile {
-    id: usize,
+    pub id: usize,
     path: String,
     original_path: Option<String>,
     status: char,
@@ -250,7 +250,7 @@ pub struct Commit {
     parents: Vec<String>,
     parent: Option<String>,
     shallow: bool,
-    files: Vec<CommitFile>,
+    pub files: Vec<CommitFile>,
 }
 
 pub struct CommitSnapshot {

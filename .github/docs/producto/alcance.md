@@ -31,7 +31,7 @@ La columna de entrega indica la primera fase prevista para cada capacidad. Las f
 ## Límites
 
 - Producto de escritorio. macOS, Windows y Linux son plataformas objetivo propuestas. Registrar soporte por plataforma solo después de probar los paquetes correspondientes.
-- Se parte de repositorios con directorio de trabajo. Detectar repositorios bare e indicar la limitación. Reconocer submódulos, archivos LFS y worktrees sin asumir que su administración avanzada está disponible.
+- Se parte de repositorios con directorio de trabajo. Detectar repositorios bare e indicar la limitación. Reconocer submódulos y archivos LFS sin asumir que su administración avanzada está disponible. H5 permite crear, abrir y retirar worktrees limpios.
 - Quedan fuera del primer ciclo un editor de código completo, una terminal integrada, cuentas propias, sincronización en la nube, clientes de incidencias o pull requests específicos de proveedor, y versiones móviles o web.
 - No instalar herramientas, editar la configuración global de Git ni ejecutar tareas remotas por sorpresa. Una integración adicional debe justificar su coste, consentimiento y comportamiento sin red.
 

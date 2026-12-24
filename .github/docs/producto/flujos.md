@@ -81,3 +81,9 @@ Detectar el estado en Git al abrir y después de cada paso. Mostrar archivos pen
 ## Recuperar trabajo
 
 Para revertir un commit compartido, explicar que se añadirá otro commit inverso. Para recuperar una referencia perdida, inspeccionar el reflog disponible y proponer una rama nueva en el commit elegido. El reflog puede caducar y no garantiza recuperar cambios sin confirmar. Comunicar los límites antes de descartar datos.
+
+H5 muestra el commit, la referencia y el mensaje de cada entrada recuperable del reflog. La acción de rescate solo crea una rama nueva y mantiene HEAD, índice y archivos en su estado vigente. Reset presenta el modo y el commit antes de confirmar; soft mueve HEAD y conserva índice/archivos, mixed también mueve el índice, y hard ajusta ambos al destino si el árbol está limpio. Los archivos sin seguimiento quedan listados como conservados en soft y mixed.
+
+Para crear un worktree, pedir una carpeta padre, el nombre de la subcarpeta y una rama nueva. Confirmar ruta y commit inicial en un diálogo nativo. Abrir otra copia cambia la sesión activa y vuelve a recordar su ubicación. Retirar requiere que no sea la copia activa, que no esté bloqueada y que no contenga archivos rastreados, sin seguimiento ni ignorados; sus commits y referencias compartidas permanecen en el repositorio común.
+
+En Configuración se capturan los atajos para abrir, buscar y confirmar. Mod representa Cmd en macOS y Ctrl en las demás plataformas. Las combinaciones deben ser distintas y se guardan localmente.

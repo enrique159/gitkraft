@@ -23,3 +23,7 @@ Una plataforma objetivo pasa a estar soportada cuando se genera, instala y valid
 Registrar por artefacto la revisión, versión, sistema y arquitectura, formato, tamaño, verificación de firma aplicable, pruebas realizadas y limitaciones. Redactar notas con cambios visibles, incidencias conocidas y requisitos. No anunciar plataformas sin validar.
 
 Si se propone un actualizador, documentar antes su origen, firma, consentimiento, comportamiento sin conexión y procedimiento ante una versión defectuosa. Ante indicios de pérdida de datos, detener la distribución afectada, registrar la reproducción con datos sintéticos y evaluar la recuperación antes de reanudarla.
+
+### Evidencia local de H5
+
+En macOS arm64 se generó un `.app` de 9,47 MiB y un `.dmg` de 4,33 MiB para GitKraft 0.1.0. El `.app` abrió y mostró Configuración y sus atajos predeterminados. Se compiló con `--no-sign`; no se instaló desde el DMG ni se probó en un usuario o sistema limpio. H5 no anuncia una distribución estable hasta contar con firma/notarización y repetir el recorrido desde el instalador.

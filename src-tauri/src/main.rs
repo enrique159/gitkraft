@@ -6,14 +6,14 @@ mod git;
 mod repository;
 
 use repository::{
-    apply_hunk, choose_conflict_side, clear_recent_repositories, clone_repository,
-    close_repository, collaboration_state, compare_revisions, create_commit,
+    apply_hunk, blame_file, choose_conflict_side, clear_recent_repositories, clone_repository,
+    close_repository, collaboration_state, compare_revisions, create_commit, create_worktree,
     discard_worktree_change, execute_operation, get_app_settings, get_commit, get_conflict,
-    get_diff, get_stash, get_status, initialize_repository, list_commits, list_stashes,
-    mark_resolved, open_recent_repository, open_repository, preview_exchange,
-    remove_recent_repository, review_operation, save_resolution, search_history,
-    set_global_identity, set_remember_repositories, stage_files, unstage_files,
-    update_collaboration,
+    get_diff, get_stash, get_status, initialize_repository, list_commits, list_file_history,
+    list_reflog, list_stashes, list_worktrees, mark_resolved, open_recent_repository,
+    open_repository, open_worktree, preview_exchange, remove_recent_repository, remove_worktree,
+    review_operation, save_resolution, search_history, set_global_identity,
+    set_remember_repositories, set_shortcut, stage_files, unstage_files, update_collaboration,
 };
 
 #[tauri::command]
@@ -36,6 +36,7 @@ fn main() {
             get_app_settings,
             set_remember_repositories,
             set_global_identity,
+            set_shortcut,
             remove_recent_repository,
             clear_recent_repositories,
             open_recent_repository,
@@ -62,6 +63,13 @@ fn main() {
             preview_exchange,
             search_history,
             compare_revisions,
+            list_reflog,
+            list_worktrees,
+            create_worktree,
+            list_file_history,
+            blame_file,
+            open_worktree,
+            remove_worktree,
             create_commit
         ])
         .run(tauri::generate_context!())
