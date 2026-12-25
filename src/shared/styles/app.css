@@ -124,7 +124,6 @@ header > .icon-button svg {
   flex: 1;
   display: grid;
   place-items: center;
-  text-align: center;
   background: radial-gradient(
     ellipse 52% 53% at 50% 38%,
     #8c6df510,
@@ -140,10 +139,27 @@ header > .icon-button svg {
     center / 20px 20px;
   mask-image: radial-gradient(ellipse 48% 47% at 50% 34%, #000, transparent);
 }
+.welcome-layout {
+  width: min(100%, 620px);
+}
+.welcome-main.has-recents .welcome-layout {
+  width: min(100%, 1160px);
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(280px, 0.8fr);
+  align-items: center;
+  gap: clamp(32px, 6vw, 88px);
+  padding: clamp(28px, 5vh, 56px) 32px;
+}
 .welcome {
   width: min(100%, 620px);
   min-width: 0;
   padding: 20px 16px 48px;
+  margin-inline: auto;
+  text-align: center;
+}
+.welcome-main.has-recents .welcome {
+  width: 100%;
+  padding: 0;
 }
 .artwork {
   display: block;
@@ -217,8 +233,9 @@ kbd {
   margin: 10px auto 0;
 }
 .recent-panel {
-  margin: 24px auto 0;
-  max-width: 520px;
+  width: 100%;
+  margin: 0;
+  min-width: 0;
   text-align: left;
 }
 .recent-heading {
@@ -226,7 +243,7 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: 18px 0 7px;
+  margin: 0 0 10px;
 }
 .recent-heading h2 {
   font-size: 13px;
@@ -235,53 +252,59 @@ kbd {
   list-style: none;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  overflow: hidden;
-  background: var(--panel);
   text-align: left;
 }
 .recent-list li {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--line);
+  gap: 2px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 1px 3px;
+  border-radius: 6px;
 }
-.recent-list li:last-child {
-  border-bottom: 0;
+.recent-list li:hover {
+  background: var(--subtle);
 }
 .recent-open {
   flex: 1;
   min-width: 0;
   justify-content: flex-start;
-  gap: 9px;
-  padding: 4px;
+  padding: 5px 7px;
   text-align: left;
   color: var(--ink);
 }
-.recent-open svg {
-  flex: none;
-  width: 18px;
-  color: var(--accent);
-}
 .recent-open span {
-  display: grid;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
   min-width: 0;
 }
-.recent-open strong,
+.recent-open strong {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
 .recent-open small {
+  flex: 0 1 52%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.recent-open small {
   color: var(--muted);
   font-size: 11px;
+  text-align: right;
 }
 .recent-remove {
   flex: none;
+  opacity: 0.55;
+}
+.recent-list li:hover .recent-remove,
+.recent-list li:focus-within .recent-remove {
+  opacity: 1;
 }
 .settings-dialog {
   width: min(560px, 92vw);
@@ -447,6 +470,20 @@ dialog p {
   }
   .primary {
     margin-top: 20px;
+  }
+}
+@media (max-width: 760px) {
+  .welcome-main.has-recents {
+    align-items: start;
+  }
+  .welcome-main.has-recents .welcome-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    padding: 28px 20px 40px;
+  }
+  .welcome-main.has-recents .recent-panel {
+    width: min(100%, 520px);
+    margin-inline: auto;
   }
 }
 @media (max-width: 540px) {

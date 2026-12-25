@@ -102,6 +102,8 @@ struct SavedRepository {
     root: String,
     git_dir: String,
     common_dir: String,
+    #[serde(default)]
+    trusted: bool,
 }
 
 #[derive(Serialize)]
@@ -221,6 +223,18 @@ impl Preferences {
         Ok(actual)
     }
 
+    pub async fn is_trusted(&self, scope: &Scope) -> bool {
+        let root = encode_path(&scope.root);
+        let git_dir = encode_path(&scope.git_dir);
+        let common_dir = encode_path(&scope.common_dir);
+        self.saved.lock().await.repositories.iter().any(|entry| {
+            entry.trusted
+                && entry.root == root
+                && entry.git_dir == git_dir
+                && entry.common_dir == common_dir
+        })
+    }
+
     pub async fn set_remember(
         &self,
         remember: bool,
@@ -279,6 +293,7 @@ fn remember_scope(repositories: &mut Vec<SavedRepository>, scope: &Scope) {
         root: encode_path(&scope.root),
         git_dir: encode_path(&scope.git_dir),
         common_dir: encode_path(&scope.common_dir),
+        trusted: true,
     };
     repositories.retain(|entry| entry.root != saved.root);
     repositories.insert(0, saved);

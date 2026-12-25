@@ -19,46 +19,63 @@ defineEmits<{
   removeRecent: [id: number];
   clearRecents: [];
 }>();
+
+function recentLocation(root: string) {
+  const path = root.replaceAll("\\", "/").replace(/\/+$/, "");
+  const homeRelative = path.replace(
+    /^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\/Users\/[^/]+)/i,
+    "~",
+  );
+  const separator = homeRelative.lastIndexOf("/");
+  return separator > 0 ? homeRelative.slice(0, separator) : homeRelative;
+}
 </script>
 
 <template>
-  <main class="welcome-main">
-    <section class="welcome" aria-labelledby="heading">
-      <FolderArtwork />
-      <div>
-        <h1 id="heading">Bienvenido a GitKraft</h1>
-        <p>
-          Abre un repositorio local para revisar su historial y sus cambios.
+  <main class="welcome-main" :class="{ 'has-recents': recents.length > 0 }">
+    <div class="welcome-layout">
+      <section class="welcome" aria-labelledby="heading">
+        <FolderArtwork />
+        <div>
+          <h1 id="heading">Bienvenido a GitKraft</h1>
+          <p>
+            Abre un repositorio local para revisar su historial y sus cambios.
+          </p>
+        </div>
+        <button
+          class="primary"
+          :disabled="opening"
+          :aria-keyshortcuts="mac ? 'Meta+O' : 'Control+O'"
+          @click="$emit('open')"
+        >
+          <AppIcon name="folder" />
+          {{ opening ? "Abriendo…" : "Abrir repositorio" }}
+          <kbd aria-hidden="true">{{ mac ? "⌘ O" : "Ctrl O" }}</kbd>
+        </button>
+        <button
+          class="control initialize-action"
+          :disabled="opening || !desktop"
+          :title="
+            desktop
+              ? 'Inicializar una carpeta local'
+              : 'Disponible en escritorio'
+          "
+          @click="$emit('initialize')"
+        >
+          Inicializar repositorio
+        </button>
+        <button
+          v-if="desktop"
+          class="control initialize-action"
+          :disabled="opening"
+          @click="$emit('clone')"
+        >
+          Clonar repositorio
+        </button>
+        <p v-if="error" role="alert">
+          {{ error }}
         </p>
-      </div>
-      <button
-        class="primary"
-        :disabled="opening"
-        :aria-keyshortcuts="mac ? 'Meta+O' : 'Control+O'"
-        @click="$emit('open')"
-      >
-        <AppIcon name="folder" />
-        {{ opening ? "Abriendo…" : "Abrir repositorio" }}
-        <kbd aria-hidden="true">{{ mac ? "⌘ O" : "Ctrl O" }}</kbd>
-      </button>
-      <button
-        class="control initialize-action"
-        :disabled="opening || !desktop"
-        :title="
-          desktop ? 'Inicializar una carpeta local' : 'Disponible en escritorio'
-        "
-        @click="$emit('initialize')"
-      >
-        Inicializar repositorio
-      </button>
-      <button
-        v-if="desktop"
-        class="control initialize-action"
-        :disabled="opening"
-        @click="$emit('clone')"
-      >
-        Clonar repositorio
-      </button>
+      </section>
       <section
         v-if="recents.length"
         class="recent-panel"
@@ -81,11 +98,12 @@ defineEmits<{
               :disabled="recentBusy || opening"
               @click="$emit('openRecent', item.id)"
             >
-              <AppIcon name="folder" />
-              <span
-                ><strong>{{ item.name }}</strong
-                ><small>{{ item.root }}</small></span
-              >
+              <span>
+                <strong>{{ item.name }}</strong>
+                <small :title="item.root">{{
+                  recentLocation(item.root)
+                }}</small>
+              </span>
             </button>
             <button
               class="icon-button recent-remove"
@@ -98,9 +116,6 @@ defineEmits<{
           </li>
         </ul>
       </section>
-      <p v-if="error" role="alert">
-        {{ error }}
-      </p>
-    </section>
+    </div>
   </main>
 </template>

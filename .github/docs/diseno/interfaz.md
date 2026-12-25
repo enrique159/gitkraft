@@ -50,6 +50,8 @@ Consultar Git al entrar en Colaboración. Si falla la consulta, mostrar el error
 
 ## Estados de cada panel
 
+La vista inicial centra la bienvenida y sus acciones en la columna izquierda. Cuando hay repositorios recientes, los muestra en una columna derecha con filas compactas: nombre y ubicación abreviada. En ventanas estrechas, las columnas se apilan. Cada fila abre el repositorio y conserva la acción para quitarlo de recientes; la cabecera permite borrar la lista completa.
+
 | Estado | Tratamiento |
 | --- | --- |
 | Inicial | Una acción principal para abrir un repositorio y recientes si están habilitados |

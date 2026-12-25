@@ -266,35 +266,37 @@ pub async fn open_repository(
     let scope = tauri::async_runtime::spawn_blocking(move || Scope::inspect(selected))
         .await
         .map_err(|_| Error::RepositoryUnavailable)??;
-    let mut description = format!("Raíz del repositorio\n{}", visible(&scope.root));
-    if scope.selected != scope.root {
-        description.push_str(&format!(
-            "\n\nCarpeta seleccionada\n{}",
-            visible(&scope.selected)
-        ));
-    }
-    description.push_str(&format!("\n\nDirectorio Git\n{}", visible(&scope.git_dir)));
-    if scope.common_dir != scope.git_dir {
-        description.push_str(&format!(
-            "\n\nMetadatos compartidos\n{}",
-            visible(&scope.common_dir)
-        ));
-    }
-    description.push_str("\n\nAbre este repositorio solo si confías en su procedencia. La configuración de Git puede ejecutar herramientas externas.");
-    let result = rfd::AsyncMessageDialog::new()
-        .set_parent(&window)
-        .set_title("¿Confías en este repositorio?")
-        .set_description(description)
-        .set_level(rfd::MessageLevel::Warning)
-        .set_buttons(rfd::MessageButtons::OkCancelCustom(
-            "Confiar y abrir".into(),
-            "Cancelar".into(),
-        ))
-        .show()
-        .await;
-    if !matches!(result, rfd::MessageDialogResult::Custom(ref label) if label == "Confiar y abrir")
-    {
-        return Ok(None);
+    if !preferences.is_trusted(&scope).await {
+        let mut description = format!("Raíz del repositorio\n{}", visible(&scope.root));
+        if scope.selected != scope.root {
+            description.push_str(&format!(
+                "\n\nCarpeta seleccionada\n{}",
+                visible(&scope.selected)
+            ));
+        }
+        description.push_str(&format!("\n\nDirectorio Git\n{}", visible(&scope.git_dir)));
+        if scope.common_dir != scope.git_dir {
+            description.push_str(&format!(
+                "\n\nMetadatos compartidos\n{}",
+                visible(&scope.common_dir)
+            ));
+        }
+        description.push_str("\n\nAbre este repositorio solo si confías en su procedencia. La configuración de Git puede ejecutar herramientas externas.");
+        let result = rfd::AsyncMessageDialog::new()
+            .set_parent(&window)
+            .set_title("¿Confías en este repositorio?")
+            .set_description(description)
+            .set_level(rfd::MessageLevel::Warning)
+            .set_buttons(rfd::MessageButtons::OkCancelCustom(
+                "Confiar y abrir".into(),
+                "Cancelar".into(),
+            ))
+            .show()
+            .await;
+        if !matches!(result, rfd::MessageDialogResult::Custom(ref label) if label == "Confiar y abrir")
+        {
+            return Ok(None);
+        }
     }
     let id = repos.serial.fetch_add(1, Ordering::Relaxed).to_string();
     let mut session = Session::open(id.clone(), scope, repos.slots.clone()).await?;
@@ -396,25 +398,27 @@ pub async fn open_recent_repository(
     authorize(&window)?;
     let _opening = repos.opening.try_lock().map_err(|_| Error::Cancelled)?;
     let scope = preferences.scope(id).await?;
-    let description = format!(
-        "Raíz del repositorio\n{}\n\nDirectorio Git\n{}\n\nAbre este repositorio solo si confías en su procedencia. La configuración de Git puede ejecutar herramientas externas.",
-        visible(&scope.root),
-        visible(&scope.git_dir)
-    );
-    let result = rfd::AsyncMessageDialog::new()
-        .set_parent(&window)
-        .set_title("¿Confías en este repositorio?")
-        .set_description(description)
-        .set_level(rfd::MessageLevel::Warning)
-        .set_buttons(rfd::MessageButtons::OkCancelCustom(
-            "Confiar y abrir".into(),
-            "Cancelar".into(),
-        ))
-        .show()
-        .await;
-    if !matches!(result, rfd::MessageDialogResult::Custom(ref label) if label == "Confiar y abrir")
-    {
-        return Ok(None);
+    if !preferences.is_trusted(&scope).await {
+        let description = format!(
+            "Raíz del repositorio\n{}\n\nDirectorio Git\n{}\n\nAbre este repositorio solo si confías en su procedencia. La configuración de Git puede ejecutar herramientas externas.",
+            visible(&scope.root),
+            visible(&scope.git_dir)
+        );
+        let result = rfd::AsyncMessageDialog::new()
+            .set_parent(&window)
+            .set_title("¿Confías en este repositorio?")
+            .set_description(description)
+            .set_level(rfd::MessageLevel::Warning)
+            .set_buttons(rfd::MessageButtons::OkCancelCustom(
+                "Confiar y abrir".into(),
+                "Cancelar".into(),
+            ))
+            .show()
+            .await;
+        if !matches!(result, rfd::MessageDialogResult::Custom(ref label) if label == "Confiar y abrir")
+        {
+            return Ok(None);
+        }
     }
     let id = repos.serial.fetch_add(1, Ordering::Relaxed).to_string();
     let mut session = Session::open(id.clone(), scope, repos.slots.clone()).await?;

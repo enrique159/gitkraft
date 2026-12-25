@@ -22,7 +22,7 @@
 
 - La acción de inicializar pide una rama inicial y una carpeta mediante el selector del sistema. Antes de escribir, muestra la ubicación y confirma que solo añadirá metadatos `.git`; conserva los archivos que ya existen.
 - Rechazar una carpeta que ya pertenezca a otro repositorio o que esté dentro de uno. Git valida el nombre de rama antes de crear metadatos.
-- Los recientes están activados al inicio. Recordar hasta diez raíces en los datos privados de la aplicación. Desactivarlos desde Configuración borra la lista. Al abrir uno, comprobar que la raíz y los metadatos siguen siendo los mismos y pedir confianza otra vez.
+- Los recientes están activados al inicio. Recordar hasta diez raíces y las aprobaciones de confianza vinculadas a sus metadatos en los datos privados de la aplicación. Al abrir uno, comprobar que la raíz, el directorio Git y los metadatos compartidos siguen siendo los mismos; pedir confianza solo si el alcance no se había aprobado o cambió. Quitar una entrada, borrar la lista o desactivar el recuerdo desde Configuración elimina también las aprobaciones asociadas.
 - Permitir quitar una entrada o borrar la lista. Una ruta desaparecida o con alcance cambiado se puede quitar desde la bienvenida.
 
 ## Preparar y confirmar
