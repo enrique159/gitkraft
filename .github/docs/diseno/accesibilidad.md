@@ -5,6 +5,8 @@
 ## Recorrido sin ratón
 
 - Permitir abrir un repositorio, elegir una vista, revisar archivos, preparar, escribir y confirmar usando solo teclado. Ofrecer un menú visible para descubrir las acciones.
+- El botón de navegación lateral anuncia si la va a contraer o expandir. Al contraerla, cada vista conserva su nombre accesible y el foco sigue en el control activado.
+- El divisor entre la lista de cambios y las diferencias usa el patrón de separador vertical enfocable. Las flechas izquierda y derecha ajustan el ancho; Inicio y Fin llevan a los límites disponibles. Mantener visible el foco.
 - Usar controles nativos cuando sea posible. Agrupar la navegación por paneles. En listas con una selección activa, un único punto de tabulación y flechas para desplazarse evitan recorrer miles de filas con Tab.
 - Distinguir foco y selección. En listas virtualizadas, mantener montado el elemento activo o trasladar el foco antes de reciclarlo. Al retirar un archivo, seleccionar el siguiente elemento válido y anunciar el cambio.
 - Al abrir un diálogo, identificar su título y descripción, contener el foco y devolverlo al activador al cerrar. Si el activador desapareció, elegir el control más próximo del mismo contexto.

@@ -23,6 +23,8 @@ Una barra superior conserva el contexto de trabajo. La columna izquierda permite
 
 Ejemplo del alcance completo. Mostrar únicamente funciones implementadas. «Cambios 3» cuenta rutas únicas. El mismo archivo tiene una versión preparada y otra pendiente. Al elegir Historial, la lista pasa a ser el [grafo](grafo.md) y el inspector muestra el commit, sus padres y los archivos modificados.
 
+En escritorio, el botón de la navegación lateral la contrae a una columna de iconos con nombres accesibles y tooltips. En Cambios, el divisor vertical entre la lista y las diferencias permite ajustar ambos anchos con el ratón o el teclado. Los ajustes se conservan al cambiar de vista dentro del repositorio abierto.
+
 En la vista Cambios, Conflicts, Staged, Unstaged y Untracked comparten un único desplazamiento en el área de archivos. Las secciones mantienen su altura natural y sus listas no tienen scroll propio. El compositor del commit permanece anclado al borde inferior de la columna; mantenerlo compacto para reservar más espacio visible a los archivos.
 
 El compositor ocupa el ancho de la columna hasta sus bordes. Su control lo contrae en una barra horizontal y vuelve a expandirlo sin perder el mensaje. La hora de actualización se muestra con bajo énfasis, alineada a la derecha junto al control de contraer. El campo indica su propósito dentro del propio cuadro.

@@ -94,6 +94,10 @@ const {
 } = useInspection(props.repository.id, () => props.opening);
 const inspector = ref<HTMLElement>();
 const collectionBody = ref<HTMLElement>();
+const workbench = ref<HTMLElement>();
+const navigationCollapsed = ref(false);
+const changesWidth = ref(39);
+const resizingChanges = ref(false);
 const collaborationView = ref<InstanceType<typeof CollaborationView>>();
 const recoveryView = ref<InstanceType<typeof RecoveryView>>();
 const collaborationVisited = ref(false);
@@ -219,6 +223,61 @@ const navigationButtons = {
   collaboration: collaborationButton,
   recovery: recoveryButton,
 };
+function toggleNavigation() {
+  navigationCollapsed.value = !navigationCollapsed.value;
+}
+function navigationWidth(width: number) {
+  return navigationCollapsed.value
+    ? 64
+    : Math.min(360, Math.max(142, width * 0.15));
+}
+function changesBounds() {
+  const width = workbench.value?.getBoundingClientRect().width ?? 0;
+  const navWidth = navigationWidth(width);
+  return {
+    width,
+    minimum: 245,
+    maximum: Math.max(245, width - navWidth - 280),
+  };
+}
+function currentChangesWidth() {
+  const { width, minimum, maximum } = changesBounds();
+  return Math.min(
+    maximum,
+    Math.max(minimum, (width * changesWidth.value) / 100),
+  );
+}
+function setChangesWidth(width: number) {
+  const bounds = changesBounds();
+  if (!bounds.width) return;
+  const next = Math.min(bounds.maximum, Math.max(bounds.minimum, width));
+  changesWidth.value = (next / bounds.width) * 100;
+}
+function startChangesResize(event: PointerEvent) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  resizingChanges.value = true;
+  (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  moveChangesResize(event);
+}
+function moveChangesResize(event: PointerEvent) {
+  if (!resizingChanges.value || !workbench.value) return;
+  const bounds = workbench.value.getBoundingClientRect();
+  setChangesWidth(event.clientX - bounds.left - navigationWidth(bounds.width));
+}
+function endChangesResize() {
+  resizingChanges.value = false;
+}
+function adjustChangesWidth(event: KeyboardEvent) {
+  const width = currentChangesWidth();
+  const step = 24;
+  if (event.key === "ArrowLeft") setChangesWidth(width - step);
+  else if (event.key === "ArrowRight") setChangesWidth(width + step);
+  else if (event.key === "Home") setChangesWidth(245);
+  else if (event.key === "End") setChangesWidth(changesBounds().maximum);
+  else return;
+  event.preventDefault();
+}
 const branch = computed(
   () =>
     status.value?.branch ??
@@ -696,51 +755,118 @@ function ariaShortcut(binding: string) {
     <p v-if="error" class="panel-message open-error" role="alert">
       {{ error }}
     </p>
-    <div class="workbench">
-      <nav aria-label="Vistas del repositorio" class="repo-nav">
-        <button
-          ref="changesButton"
-          aria-controls="changes-view"
-          :aria-current="view === 'changes' ? 'page' : undefined"
-          @click="switchView('changes')"
+    <div
+      ref="workbench"
+      class="workbench"
+      :class="{ 'navigation-collapsed': navigationCollapsed }"
+      :style="{
+        '--nav-width': navigationCollapsed
+          ? '64px'
+          : 'clamp(142px, 15%, 320px)',
+        '--changes-width': `${changesWidth}%`,
+      }"
+    >
+      <div
+        class="navigation"
+        :class="{ 'navigation-collapsed': navigationCollapsed }"
+      >
+        <nav
+          id="repo-navigation"
+          aria-label="Vistas del repositorio"
+          class="repo-nav"
         >
-          <AppIcon name="changes" /> Cambios
-          <span
-            v-if="status"
-            class="count"
-            :aria-label="`${status.files.length} archivos`"
-            >{{ status.files.length }}</span
+          <button
+            ref="changesButton"
+            aria-controls="changes-view"
+            :aria-label="
+              navigationCollapsed
+                ? status
+                  ? `Cambios, ${status.files.length} archivos`
+                  : 'Cambios'
+                : undefined
+            "
+            title="Cambios"
+            :aria-current="view === 'changes' ? 'page' : undefined"
+            @click="switchView('changes')"
           >
-        </button>
-        <button
-          ref="historyButton"
-          aria-controls="history-view"
-          :aria-current="view === 'history' ? 'page' : undefined"
-          @click="switchView('history')"
-        >
-          <AppIcon name="branch" /> Historial
-        </button>
+            <AppIcon name="changes" /><span
+              v-show="!navigationCollapsed"
+              class="nav-label"
+              >Cambios</span
+            >
+            <span
+              v-if="status"
+              class="count"
+              :aria-label="`${status.files.length} archivos`"
+              >{{ status.files.length }}</span
+            >
+          </button>
+          <button
+            ref="historyButton"
+            aria-controls="history-view"
+            :aria-label="navigationCollapsed ? 'Historial' : undefined"
+            title="Historial"
+            :aria-current="view === 'history' ? 'page' : undefined"
+            @click="switchView('history')"
+          >
+            <AppIcon name="branch" /><span
+              v-show="!navigationCollapsed"
+              class="nav-label"
+              >Historial</span
+            >
+          </button>
+          <button
+            v-if="desktop"
+            ref="collaborationButton"
+            :aria-label="navigationCollapsed ? 'Colaboración' : undefined"
+            title="Colaboración"
+            :aria-controls="
+              collaborationVisited ? 'collaboration-view' : undefined
+            "
+            :aria-current="view === 'collaboration' ? 'page' : undefined"
+            @click="switchView('collaboration')"
+          >
+            <AppIcon name="collaboration" /><span
+              v-show="!navigationCollapsed"
+              class="nav-label"
+              >Colaboración</span
+            >
+          </button>
+          <button
+            v-if="desktop"
+            ref="recoveryButton"
+            aria-controls="recovery-view"
+            :aria-label="navigationCollapsed ? 'Recuperación' : undefined"
+            title="Recuperación"
+            :aria-current="view === 'recovery' ? 'page' : undefined"
+            @click="switchView('recovery')"
+          >
+            <AppIcon name="changes" /><span
+              v-show="!navigationCollapsed"
+              class="nav-label"
+              >Recuperación</span
+            >
+          </button>
+        </nav>
         <button
           v-if="desktop"
-          ref="collaborationButton"
-          :aria-controls="
-            collaborationVisited ? 'collaboration-view' : undefined
+          type="button"
+          class="icon-button repo-nav-toggle"
+          :aria-label="
+            navigationCollapsed ? 'Expandir navegación' : 'Contraer navegación'
           "
-          :aria-current="view === 'collaboration' ? 'page' : undefined"
-          @click="switchView('collaboration')"
+          :aria-expanded="!navigationCollapsed"
+          aria-controls="repo-navigation"
+          :title="
+            navigationCollapsed ? 'Expandir navegación' : 'Contraer navegación'
+          "
+          @click="toggleNavigation"
         >
-          <AppIcon name="collaboration" /> Colaboración
+          <AppIcon
+            :name="navigationCollapsed ? 'chevronRight' : 'chevronLeft'"
+          />
         </button>
-        <button
-          v-if="desktop"
-          ref="recoveryButton"
-          aria-controls="recovery-view"
-          :aria-current="view === 'recovery' ? 'page' : undefined"
-          @click="switchView('recovery')"
-        >
-          <AppIcon name="changes" /> Recuperación
-        </button>
-      </nav>
+      </div>
       <section
         v-show="view === 'changes'"
         id="changes-view"
@@ -925,6 +1051,24 @@ function ariaShortcut(binding: string) {
           </form>
         </section>
       </section>
+      <div
+        v-if="desktop && view === 'changes'"
+        class="panel-resizer"
+        :class="{ 'is-resizing': resizingChanges }"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Cambiar ancho del panel de cambios"
+        aria-controls="changes-view inspector-panel"
+        tabindex="0"
+        :aria-valuemin="245"
+        :aria-valuemax="changesBounds().maximum"
+        :aria-valuenow="Math.round(currentChangesWidth())"
+        @pointerdown="startChangesResize"
+        @pointermove="moveChangesResize"
+        @pointerup="endChangesResize"
+        @pointercancel="endChangesResize"
+        @keydown="adjustChangesWidth"
+      />
       <section
         v-show="view === 'history'"
         id="history-view"
@@ -1085,6 +1229,7 @@ function ariaShortcut(binding: string) {
       <section
         v-show="view !== 'collaboration' && view !== 'recovery'"
         ref="inspector"
+        id="inspector-panel"
         class="inspector"
         tabindex="-1"
         aria-labelledby="inspector-title"
@@ -1623,10 +1768,29 @@ function ariaShortcut(binding: string) {
   height: 15px;
 }
 .workbench {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(142px, 15%) minmax(245px, 39%) minmax(0, 1fr);
+  grid-template-columns:
+    var(--nav-width, clamp(142px, 15%, 360px))
+    minmax(245px, var(--changes-width, 39%))
+    minmax(0, 1fr);
+}
+.navigation {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+}
+.repo-nav-toggle {
+  flex: none;
+  align-self: flex-end;
+  margin: 0 8px 10px;
+}
+.navigation-collapsed .repo-nav-toggle {
+  align-self: center;
+  margin-inline: 0;
 }
 .collaboration-content {
   grid-column: 2 / -1;
@@ -1635,12 +1799,13 @@ function ariaShortcut(binding: string) {
   grid-column: 2 / -1;
 }
 .repo-nav {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 5px;
-  padding: 12px 8px;
-  border-right: 1px solid var(--line);
+  padding: 8px;
 }
 .repo-nav button {
   justify-content: flex-start;
@@ -1657,8 +1822,57 @@ function ariaShortcut(binding: string) {
   color: var(--accent);
   font-weight: 620;
 }
+.repo-nav .nav-label {
+  min-width: 0;
+}
 .repo-nav .count {
   margin-left: auto;
+}
+.navigation-collapsed .repo-nav button {
+  position: relative;
+  justify-content: center;
+  gap: 0;
+  padding-inline: 0;
+}
+.navigation-collapsed .repo-nav .count {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0 3px;
+  font-size: 9px;
+  line-height: 14px;
+}
+.panel-resizer {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--nav-width) + var(--changes-width) - 7px);
+  width: 14px;
+  padding: 0;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.panel-resizer::after {
+  position: absolute;
+  inset: 0 auto 0 6px;
+  width: 1px;
+  content: "";
+  background: var(--line);
+}
+.panel-resizer:hover::after,
+.panel-resizer:focus-visible::after,
+.panel-resizer.is-resizing::after {
+  width: 2px;
+  background: var(--accent);
+}
+.panel-resizer:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
 }
 .collection,
 .inspector {
@@ -2108,18 +2322,47 @@ time {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
+  .navigation {
+    grid-column: 1;
+    flex-direction: row;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .repo-nav-toggle {
+    display: none;
+  }
+  .repo-nav {
+    flex: initial;
+    flex-direction: row;
+    flex-wrap: wrap;
+    border: 0;
+    padding: 6px 8px;
+  }
+  .navigation-collapsed .repo-nav button {
+    justify-content: flex-start;
+    gap: 7px;
+    padding: 7px;
+  }
+  .navigation-collapsed .repo-nav .nav-label {
+    display: inline !important;
+  }
+  .navigation-collapsed .repo-nav .count {
+    position: static;
+    min-width: 0;
+    height: auto;
+    margin-left: auto;
+    padding: 0 5px;
+    font-size: inherit;
+    line-height: inherit;
+  }
+  .panel-resizer {
+    display: none;
+  }
   .collaboration-content {
     grid-column: 1;
   }
   .recovery-content {
     grid-column: 1;
-  }
-  .repo-nav {
-    flex-direction: row;
-    flex-wrap: wrap;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-    padding: 6px 8px;
   }
   .collection {
     border-right: 0;

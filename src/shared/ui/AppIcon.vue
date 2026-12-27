@@ -23,6 +23,8 @@ const paths = {
   copy: "M8 8h11v13H8zM16 8V4H4v13h4",
   chevronDown: "M6 9l6 6 6-6",
   chevronUp: "M6 15l6-6 6 6",
+  chevronLeft: "M15 18l-6-6 6-6",
+  chevronRight: "m9 18 6-6-6-6",
   settings: "M4 6h5m4 0h7M4 12h9m4 0h3M4 18h3m4 0h9M9 3v6m8 0v6m-6 0v6",
 };
 defineProps<{ name: keyof typeof paths }>();

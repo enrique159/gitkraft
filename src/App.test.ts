@@ -278,6 +278,89 @@ describe("Welcome view", () => {
   });
 });
 
+describe("Changes view layout", () => {
+  it("collapses navigation and resizes the changes divider with pointer and keyboard", async () => {
+    ipc.mockImplementation(async (command) => {
+      if (command === "get_app_settings") return defaultSettings;
+      if (command === "open_repository") return demoRepository;
+      if (command === "get_status") return demoStatus;
+      if (command === "list_commits") return demoHistory;
+      return fixtures.success;
+    });
+    app = mountApp();
+    get(".primary").click();
+    await flushPromises();
+
+    const navigationToggle = get('[aria-label="Contraer navegación"]');
+    expect(navigationToggle.hasAttribute("data-tooltip")).toBe(false);
+    expect(navigationToggle.classList.contains("icon-button")).toBe(true);
+    expect(get(".navigation").lastElementChild).toBe(navigationToggle);
+    navigationToggle.click();
+    await nextTick();
+    expect(get(".navigation").classList.contains("navigation-collapsed")).toBe(
+      true,
+    );
+    expect(
+      get('[aria-controls="changes-view"]').getAttribute("aria-label"),
+    ).toBe("Cambios, 2 archivos");
+    expect(get(".repo-nav .nav-label").style.display).toBe("none");
+    expect(
+      get('[aria-label="Expandir navegación"]').getAttribute("aria-expanded"),
+    ).toBe("false");
+    get('[aria-label="Expandir navegación"]').click();
+    await nextTick();
+    expect(get(".repo-nav .nav-label").style.display).not.toBe("none");
+    get('[aria-label="Contraer navegación"]').click();
+    await nextTick();
+
+    get('[aria-controls="history-view"]').click();
+    await flushPromises();
+    expect(document.querySelector('[role="separator"]')).toBeNull();
+    expect(get(".navigation").classList.contains("navigation-collapsed")).toBe(
+      true,
+    );
+    get('[aria-controls="changes-view"]').click();
+    await nextTick();
+
+    const workbench = get(".workbench");
+    workbench.getBoundingClientRect = () =>
+      ({ left: 10, right: 1010, width: 1000 }) as DOMRect;
+    const separator = get('[role="separator"]');
+    const pointer = (type: string, clientX: number) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(event, {
+        button: { value: 0 },
+        pointerId: { value: 1 },
+        clientX: { value: clientX },
+      });
+      return event;
+    };
+    separator.dispatchEvent(pointer("pointerdown", 474));
+    await nextTick();
+    expect(separator.getAttribute("aria-valuenow")).toBe("400");
+    separator.dispatchEvent(pointer("pointermove", 494));
+    await nextTick();
+    expect(separator.getAttribute("aria-valuenow")).toBe("420");
+    separator.dispatchEvent(pointer("pointerup", 494));
+
+    separator.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
+    );
+    await nextTick();
+    expect(separator.getAttribute("aria-valuenow")).toBe("396");
+    separator.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Home", bubbles: true }),
+    );
+    await nextTick();
+    expect(separator.getAttribute("aria-valuenow")).toBe("245");
+    separator.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "End", bubbles: true }),
+    );
+    await nextTick();
+    expect(separator.getAttribute("aria-valuenow")).toBe("656");
+  });
+});
+
 describe("Quick branch picker and collaboration", () => {
   const rows = [demoHistory.rows[0]!, demoHistory.rows[1]!] as const;
   const refs = rows.map((row, index) => ({
